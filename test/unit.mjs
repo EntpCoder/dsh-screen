@@ -3,6 +3,10 @@
 // Run: node test/unit.mjs
 import { gate, hotkeyRisk } from '../src/safety.js'
 import { splitAppSpec } from '../src/win32.js'
+import { sweepShots } from '../src/capture.js'
+import { mkdtempSync, writeFileSync, utimesSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 let passed = 0
 let failed = 0
@@ -73,6 +77,23 @@ equal('URL 整体当文件', splitAppSpec('https://github.com/ql0423/dsh-screen'
 equal('exe 加参数', splitAppSpec('notepad.exe C:\\tmp\\a.txt'), { file: 'notepad.exe', params: 'C:\\tmp\\a.txt' })
 equal('带引号的路径', splitAppSpec('"C:\\Program Files\\App\\app.exe" --flag'), { file: 'C:\\Program Files\\App\\app.exe', params: '--flag' })
 equal('空字符串', splitAppSpec(''), null)
+
+// ---- sweepShots: retention only ever touches this plugin's own files
+const dir = mkdtempSync(join(tmpdir(), 'dsh-screen-test-'))
+const shot = (name, ageMs) => {
+  const path = join(dir, name)
+  writeFileSync(path, 'x')
+  const seconds = (Date.now() - ageMs) / 1000
+  utimesSync(path, seconds, seconds)
+}
+shot('look-20260101-000000-000.png', 2 * 3600 * 1000)
+shot('screen-20260101-000000-000.png', 1000)
+shot('after-20260101-000000-000.png', 1000)
+writeFileSync(join(dir, 'unrelated.png'), 'x')
+equal('超过保留期的截图被删掉', sweepShots(dir, { maxAgeMs: 3600 * 1000, maxFiles: 100 }), 1)
+equal('文件夹里别人的 png 不动', readdirSync(dir).includes('unrelated.png'), true)
+equal('超出数量的再删最旧的', sweepShots(dir, { maxAgeMs: Infinity, maxFiles: 1 }), 1)
+rmSync(dir, { recursive: true, force: true })
 
 console.log(`\n=== ${passed}/${passed + failed} 通过 ===`)
 process.exit(failed ? 1 : 0)

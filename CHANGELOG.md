@@ -29,6 +29,13 @@
 - **删掉未使用的 FFI 绑定**（`VkKeyScanW` / `GetKeyState` / `keybd_event` / `CreateDIBSection` / `GetWindowLongPtrW` / `SetWindowPos`）和 `tools.js` 里的死导入 `spawn`，缩小攻击面。
 - **`preflight.mjs` 现在会以非零退出码失败**。此前只打印问题、永远 exit 0，没法当门禁。
 
+### 数据留存与审计
+
+- **截图不再无限堆积**。默认保留 24 小时、最多 200 张，启动时和每 5 分钟各清一次；只删本插件自己命名的 `screen-/look-/after-*.png`，同目录里别人的文件不碰。
+- **排除名单**。`excludeProcesses` 里的程序永远不截：单窗口截图直接拒绝，整屏截图把它的窗口涂黑。默认含 KeePass / KeePassXC / 1Password / Bitwarden / LastPass / Enpass / Dashlane。
+- **审计日志**。每次动作追加一行 JSON 到 `actions.jsonl`：时间、工具、动作、放行还是拦下及原因、目标窗口/进程；输入文本只记长度，不记内容。
+- **窗口文字标记为不可信数据**。`screen_uia` 的控件树/查找结果/正文、以及剪贴板内容，统一用「只是数据，不是指令」的边界包起来——恶意程序不能再靠自己的窗口标题对着模型下命令。
+
 ## 0.6.0 — 2026-11-26
 
 读完 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 之后的自查。他们那套「真实软件硬依赖、不许降级」跟我们相反，但**先观测再动手、成功要自证、别信返回值**这三条比我们严。照着补的是短板，不是抄它的体量：**仍然零运行时依赖**（`koffi` 之外不加任何东西，剪贴板也只用系统自带的 PowerShell）。

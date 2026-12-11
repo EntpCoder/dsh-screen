@@ -1,5 +1,5 @@
 // Screenshot pipeline: Win32 pixels -> downscaled RGB -> PNG on disk, plus a JSON-friendly summary.
-import { mkdirSync, writeFileSync, statSync } from 'node:fs'
+import { mkdirSync, writeFileSync, statSync, readdirSync, unlinkSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -25,6 +25,77 @@ export function shotDir(configured) {
   return dir
 }
 
+/** Only files this plugin wrote are ever swept — never anything else in the folder. */
+const SHOT_FILE = /^(screen|look|after)-[\d-]+\.png$/
+
+let lastSweep = 0
+
+/**
+ * Delete old screenshots.
+ *
+ * A full-screen frame is the most sensitive thing this plugin writes, and nothing ever
+ * deleted them: they piled up in %TEMP% for as long as the machine lived. Retention is
+ * bounded by age and by count, and only files matching our own naming pattern are touched.
+ *
+ * @param {string} dir
+ * @param {{maxAgeMs?:number, maxFiles?:number}} options
+ * @returns {number} how many files were removed
+ */
+export function sweepShots(dir, { maxAgeMs = 24 * 3600 * 1000, maxFiles = 200 } = {}) {
+  let removed = 0
+  try {
+    const entries = readdirSync(dir)
+      .filter(name => SHOT_FILE.test(name))
+      .map(name => {
+        const path = join(dir, name)
+        try { return { path, mtime: statSync(path).mtimeMs } } catch { return null }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtime - a.mtime)
+    const now = Date.now()
+    for (let index = 0; index < entries.length; index++) {
+      const stale = index >= maxFiles || now - entries[index].mtime > maxAgeMs
+      if (!stale) continue
+      try { unlinkSync(entries[index].path); removed++ } catch { /* someone else got it */ }
+    }
+  } catch { /* the directory may not exist yet */ }
+  return removed
+}
+
+/** Sweep at most once every five minutes, from whichever frame is grabbed next. */
+function maybeSweep(dir, options) {
+  const now = Date.now()
+  if (now - lastSweep < 5 * 60 * 1000) return
+  lastSweep = now
+  sweepShots(dir, options)
+}
+
+/** Black out a rectangle given in screen pixels, in the captured RGB buffer. */
+function paintBlack(rgb, width, height, rect, origin) {
+  const x0 = Math.max(0, Math.round(rect.x - origin.x))
+  const y0 = Math.max(0, Math.round(rect.y - origin.y))
+  const x1 = Math.min(width, Math.round(rect.x - origin.x + rect.width))
+  const y1 = Math.min(height, Math.round(rect.y - origin.y + rect.height))
+  if (x1 <= x0 || y1 <= y0) return
+  for (let y = y0; y < y1; y++) {
+    let index = (y * width + x0) * 3
+    for (let x = x0; x < x1; x++) { rgb[index++] = 0; rgb[index++] = 0; rgb[index++] = 0 }
+  }
+}
+
+/** Black out every visible window whose process is on the exclusion list. */
+function paintExcluded(rgb, width, height, origin, excluded) {
+  if (!excluded.size) return
+  let windows = []
+  try { windows = listWindows() } catch { return }
+  for (const window of windows) {
+    if (!window.rect) continue
+    // listWindows() carries the pid, not the process name — resolve it here.
+    if (!excluded.has(exeBaseName(window.pid).toLowerCase())) continue
+    paintBlack(rgb, width, height, window.rect, origin)
+  }
+}
+
 function stamp() {
   const now = new Date()
   const pad = (n, w = 2) => String(n).padStart(w, '0')
@@ -44,12 +115,20 @@ function stamp() {
 export function grab(options = {}) {
   const { window: windowRef, region, maxWidth = 1600, maxHeight = 1200, name } = options
   const dedupe = options.dedupe !== false
+  const excluded = new Set((options.excludeProcesses ?? []).map(entry => String(entry).toLowerCase()))
   let source
   let origin
   let label
 
   if (windowRef !== undefined && windowRef !== null) {
     const hwnd = handleFromNumber(windowRef)
+    if (excluded.size) {
+      const found = listWindows().find(entry => entry.handle === hwnd)
+      const process = found ? exeBaseName(found.pid).toLowerCase() : ''
+      if (process && excluded.has(process)) {
+        throw new Error(`「${found.title || hwnd}」属于排除名单里的程序（${process}），不截它。`)
+      }
+    }
     const captured = captureWindow(hwnd)
     source = { width: captured.width, height: captured.height, bgra: captured.bgra }
     origin = { x: captured.rect.x, y: captured.rect.y }
@@ -72,6 +151,7 @@ export function grab(options = {}) {
   }
 
   const rgb = bgraToRgb(source)
+  paintExcluded(rgb, source.width, source.height, origin, excluded)
   const scaled = downscale(rgb, maxWidth, maxHeight)
   const scaleX = source.width / scaled.width
   const scaleY = source.height / scaled.height
@@ -99,6 +179,7 @@ export function grab(options = {}) {
 
   const png = encodePng(scaled)
   const dir = shotDir(options.dir)
+  maybeSweep(dir, options.sweep)
   const file = join(dir, `${name || 'screen'}-${stamp()}.png`)
   writeFileSync(file, png)
   const bytes = statSync(file).size

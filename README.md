@@ -125,6 +125,12 @@ cancelOnEsc: true     # 打开后，按 Esc 可以中断正在跑的动作/批�
 
 想全放开就把配置里的 `allowRisky` 打开；想让它只能看不能动，就把 `readOnly` 打开。
 
+### 截图与日志留在哪
+
+- 截图写在 `shotDir`（默认 `%TEMP%\dsh-screen\shots`），**默认保留 24 小时、最多 200 张**，超出的自动删；只删本插件自己命名的那三种文件，同一目录里别的东西不碰。
+- `excludeProcesses` 里的程序**永远不截**：单独截那个窗口会直接拒绝；整屏截图会把它的窗口区域涂黑。默认已包含 KeePass / 1Password / Bitwarden 等密码管理器。
+- 动作记进 `auditLog`（默认截图目录旁边的 `actions.jsonl`），一行一个 JSON：时间、工具、动作、是否拦下及原因、目标窗口/进程、**输入文本只记长度不记内容**。
+
 ## 配置
 
 在 profile 的 `cordis.patch.yml` 里按 id 覆盖：
@@ -148,6 +154,11 @@ cancelOnEsc: true     # 打开后，按 Esc 可以中断正在跑的动作/批�
     safeHotkeys: []       # 免确认的快捷键组合白名单（默认一组常用组合；单个按键永远免确认）
     clipboard: confirm    # confirm = 写剪贴板要确认票；allow = 直接写
     freshLookScope: target # target = 动手前必须看过同一个窗口；any = 看过任意窗口即可
+    audit: true           # 每次动作记进本地审计日志（不记输入内容，只记长度）
+    auditLog: ''          # 日志路径，默认截图目录旁边的 actions.jsonl
+    shotRetentionHours: 24 # 截图保留小时数，超时自动删；0 = 不按时间删
+    shotMaxFiles: 200     # 最多留多少张，超出删最旧的
+    excludeProcesses: []  # 这些程序的窗口不截（默认已含 KeePass/1Password/Bitwarden 等）
 ```
 
 不想用常驻 UIA worker（比如企业环境不允许长驻进程），设环境变量 `DSH_SCREEN_UIA_WORKER=0`，会退回"每次新起一个 PowerShell"的老路子——功能一样，慢约 400 毫秒。

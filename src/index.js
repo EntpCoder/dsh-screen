@@ -7,10 +7,12 @@
  * commands stay in DSH.
  */
 import { z, hasHostRuntime } from './runtime.js'
+import { join } from 'node:path'
 import { createTools } from './tools.js'
 import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
 import { screenMetrics } from './win32.js'
-import { shotDir } from './capture.js'
+import { shotDir, sweepShots } from './capture.js'
+import { configureAudit } from './audit.js'
 import { stopUiaWorker } from './uia.js'
 import { stopOverlay, warmOverlay } from './overlay.js'
 
@@ -18,6 +20,11 @@ export const name = 'dsh-screen'
 
 /** The tools service is all this plugin needs. */
 export const inject = ['tools']
+
+const DEFAULT_EXCLUDED_PROCESSES = [
+  'keepass.exe', 'keepassxc.exe', '1password.exe', 'bitwarden.exe',
+  'lastpass.exe', 'enpass.exe', 'dashlane.exe',
+]
 
 const DEFAULTS = {
   readOnly: false,
@@ -36,6 +43,11 @@ const DEFAULTS = {
   safeHotkeys: DEFAULT_SAFE_HOTKEYS,
   clipboard: 'confirm',
   freshLookScope: 'target',
+  audit: true,
+  auditLog: '',
+  shotRetentionHours: 24,
+  shotMaxFiles: 200,
+  excludeProcesses: DEFAULT_EXCLUDED_PROCESSES,
 }
 
 export const Config = hasHostRuntime
@@ -56,18 +68,38 @@ export const Config = hasHostRuntime
     safeHotkeys: z.array(z.string()).default(DEFAULT_SAFE_HOTKEYS).description('免确认的快捷键组合白名单；单个按键永远免确认，不在名单里的组合要一次性确认票'),
     clipboard: z.union(['confirm', 'allow']).default('confirm').description('剪贴板写入策略：confirm=要确认票，allow=直接写'),
     freshLookScope: z.union(['target', 'any']).default('target').description('“动手前先看”的范围：target=必须看过同一个窗口，any=看过任意窗口即可'),
+    audit: z.boolean().default(true).description('把每次动作记进本地审计日志（不记输入内容，只记长度）'),
+    auditLog: z.string().description('审计日志路径，默认截图目录旁边的 actions.jsonl'),
+    shotRetentionHours: z.number().default(24).description('截图保留多少小时，超过就自动删（0 = 不按时间删）'),
+    shotMaxFiles: z.number().default(200).description('最多保留多少张截图，超出删最旧的'),
+    excludeProcesses: z.array(z.string()).default(DEFAULT_EXCLUDED_PROCESSES).description('这些程序的窗口永远不截（整屏截图里会被涂黑）'),
   })
   : undefined
 
 function resolveConfig(config) {
   const merged = { ...DEFAULTS, ...(config ?? {}) }
   merged.shotDir = merged.shotDir ? shotDir(merged.shotDir) : shotDir()
+  merged.auditLog = merged.audit
+    ? (merged.auditLog || join(merged.shotDir, '..', 'actions.jsonl'))
+    : ''
   return merged
 }
 
 export function apply(ctx, config) {
   const resolved = resolveConfig(config)
   const disposers = []
+
+  // Audit log and retention are set up before anything can act, so the very first action
+  // is already recorded and the first frame is not written into a folder nobody prunes.
+  configureAudit(resolved.auditLog)
+  try {
+    const hours = Number(resolved.shotRetentionHours ?? 24)
+    const removed = sweepShots(resolved.shotDir, {
+      maxAgeMs: hours > 0 ? hours * 3600 * 1000 : Infinity,
+      maxFiles: Math.max(1, Number(resolved.shotMaxFiles ?? 200)),
+    })
+    if (removed) ctx.logger?.info?.(`[dsh-screen] 清理了 ${removed} 张过期截图`)
+  } catch { /* retention is best-effort, never a reason to fail the plugin */ }
 
   try {
     // Fail loudly at apply time rather than at the first click: if the FFI layer is
