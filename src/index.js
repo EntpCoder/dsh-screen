@@ -40,7 +40,7 @@ const DEFAULTS = {
   uiaMinControls: 3,
   overlay: true,
   overlayIdleMs: 1600,
-  cancelOnEsc: false,
+  cancelOnEsc: true,
   safeHotkeys: DEFAULT_SAFE_HOTKEYS,
   freshLookScope: 'target',
   confirm: 'ask',
@@ -67,7 +67,7 @@ export const Config = hasHostRuntime
     uiaMinControls: z.number().default(3).description('screen_look 的 auto 模式里，UIA 至少给出几个可操作控件才不截图'),
     overlay: z.boolean().default(true).description('动手时在屏幕顶部显示「DSH 正在操作你的电脑」状态条'),
     overlayIdleMs: z.number().default(1600).description('最后一次动作之后，状态条再停留多久才消失'),
-    cancelOnEsc: z.boolean().default(false).description('额外保险：按 Esc 中断正在跑的动作/批次（默认关，敏感操作本身已有确认）'),
+    cancelOnEsc: z.boolean().default(true).description('按住 Esc 中断正在跑的动作/批次（用户侧刹车，默认开）'),
     safeHotkeys: z.array(z.string()).default(DEFAULT_SAFE_HOTKEYS).description('免确认的快捷键组合白名单；单个按键永远免确认，不在名单里的组合要一次性确认票'),
     sensitive: z.object({
       open: z.boolean().default(true).description('启动程序要确认'),
