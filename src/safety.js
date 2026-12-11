@@ -191,6 +191,13 @@ function sensitivity(action, args, config, context) {
     return null
   }
 
+  if (action === 'uia:setvalue') {
+    if (context?.password) return '要往密码框里写内容'
+    const name = context?.controlName ?? ''
+    if (name && controlNameLooksDangerous(name)) return `输入的目标是「${name}」，看起来会提交或删除东西`
+    return null
+  }
+
   if (action === 'clipboard:set') {
     if (config?.clipboard === 'allow') return null
     return '改写剪贴板（可能被后续的 ctrl+v 带进任何输入框）'

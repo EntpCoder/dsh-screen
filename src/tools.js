@@ -1,11 +1,11 @@
 // The tool surface: what the agent can call to see and drive the Windows desktop.
-import { spawn } from 'node:child_process'
 import { defineTool } from './runtime.js'
 import {
   listWindows, foregroundWindow, focusWindow, windowHandleByTitle, closeWindow,
   click, drag, scroll, tryMoveCursor, cursorPosition, typeText, pressKey, hotkey,
   processNameOfPid, screenMetrics, isKeyDown, shellOpen, splitAppSpec,
   isWindowAlive, readClipboardText, writeClipboardText, clipboardSequence,
+  rectOfWindow, handleFromNumber,
 } from './win32.js'
 import { grab, describeDesktop, settle } from './capture.js'
 import { uia, uiaWorkerStatus } from './uia.js'
@@ -178,7 +178,7 @@ async function uiaStep(step, target, config = {}) {
     if (patterns.includes('value') && !element.meta?.readonly) {
       // A control write is still a write: read-only must block it, and a field whose
       // name reads like "提交" is not something to fill without asking.
-      const verdict = gate('uia:setvalue', step, config, { controlName: element.name ?? '' })
+      const verdict = gate('uia:setvalue', step, config, { controlName: element.name ?? '', password: Boolean(element.meta?.password) })
       if (!verdict.allow) throw new Error(explainRefusal(verdict))
       const filled = await uia({ action: 'setvalue', handle, path, value: String(step.text ?? '') }, { timeoutMs: 20000 })
       if (filled.ok) {
@@ -256,7 +256,8 @@ function observe(config, { settleMs, force = false, note } = {}) {
   })
   // A frame taken *after* an action is evidence, not permission: refreshing "I have
   // looked" here would make look→act→look satisfy the freshness rule forever.
-  state.lastShot = { ...shot, at: Date.now() }
+  // It is full-screen, so its pixel space covers every window (targetHandle: null).
+  state.lastShot = { ...shot, at: Date.now(), targetHandle: null }
   const desk = describeDesktop({ maxWindows: 6 })
   const head = shot.unchanged
     ? `画面和上一张逐像素一样（没重存文件，你手上那张图继续有效）：${shot.path}（${shot.imageWidth}x${shot.imageHeight}）`
@@ -271,6 +272,7 @@ function observe(config, { settleMs, force = false, note } = {}) {
  */
 function performAction(action, args, config, { point, target }) {
   const notes = []
+  assertPointInside(action, point, target)
   switch (action) {
     case 'click':
     case 'double_click':
@@ -292,6 +294,7 @@ function performAction(action, args, config, { point, target }) {
     }
     case 'drag': {
       if (!point || args.toX === undefined || args.toY === undefined) throw new Error('drag 需要起点 x/y 和终点 toX/toY')
+      assertPointInside('move', { x: args.toX, y: args.toY }, target)
       drag(point, { x: args.toX, y: args.toY }, { button: args.button ?? 'left' })
       notes.push(`从 (${Math.round(point.x)},${Math.round(point.y)}) 拖到 (${args.toX},${args.toY})`)
       break
@@ -369,15 +372,53 @@ function performAction(action, args, config, { point, target }) {
   return notes
 }
 
-/** Resolve a step's target point: explicit screen pixels, or pixels of the current screenshot. */
-function pointOf(args) {
-  if (args.imageX !== undefined && args.imageY !== undefined) {
+/**
+ * Resolve a step's target point: explicit screen pixels, or pixels of the last image the
+ * model was shown. The two spaces are mutually exclusive — mixing them silently produces
+ * a plausible-looking click somewhere the model did not mean.
+ */
+function pointOf(args, target) {
+  const hasImage = args.imageX !== undefined && args.imageY !== undefined
+  const hasScreen = args.x !== undefined && args.y !== undefined
+  if (hasImage && hasScreen) {
+    throw new Error('x/y（屏幕物理像素）和 imageX/imageY（截图里的像素）只能给一套：给两套就没法判断你想点哪里。')
+  }
+  if (hasImage) {
     const shot = state.lastShot
     if (!shot) throw new Error('还没有截图可以参照：先 screen_look 截一张，再用 imageX/imageY')
+    // A window-scoped screenshot only describes that window's pixel space.
+    if (target && shot.targetHandle && shot.targetHandle !== target.handle) {
+      throw new Error(`上一张截图是另一个窗口（handle=${shot.targetHandle}）的，不能拿它的像素去点这个窗口（handle=${target.handle}）。`
+        + `重新 screen_look window=${target.title || target.handle} 截一张再动手。`)
+    }
     return { x: shot.origin.x + args.imageX * shot.scaleX, y: shot.origin.y + args.imageY * shot.scaleY }
   }
-  if (args.x !== undefined && args.y !== undefined) return { x: args.x, y: args.y }
+  if (hasScreen) return { x: args.x, y: args.y }
   return null
+}
+
+/**
+ * A click that lands outside the window the model named is almost always a stale or
+ * mis-scaled coordinate. Refusing beats clicking whatever happens to be under the cursor.
+ */
+function assertPointInside(action, point, target) {
+  if (!target || !point) return
+  if (!['click', 'double_click', 'right_click', 'move', 'drag', 'scroll'].includes(action)) return
+  let rect
+  try {
+    rect = rectOfWindow(handleFromNumber(target.handle))
+  } catch {
+    return
+  }
+  if (!rect || rect.width <= 0 || rect.height <= 0) return
+  const margin = 2
+  const inside = point.x >= rect.x - margin && point.x <= rect.x + rect.width + margin
+    && point.y >= rect.y - margin && point.y <= rect.y + rect.height + margin
+  if (inside) return
+  throw new Error(`目标点 (${Math.round(point.x)},${Math.round(point.y)}) 不在「${target.title || target.handle}」窗口内`
+    + `（窗口是 ${rect.width}x${rect.height} @ (${rect.x},${rect.y})），这一下没发出去。`
+    + '坐标多半过期或算错了：重新 screen_look 截一张，用 imageX/imageY 定位；'
+    + '如果确实要点窗口外面的东西（比如它弹出的菜单），就别传 window。')
 }
 
 /**
@@ -641,7 +682,7 @@ export function createTools(ctx, config) {
         maxHeight: args.maxHeight ?? 1200,
         name: 'look',
       })
-      state.lastShot = { ...shot, at: Date.now() }
+      state.lastShot = { ...shot, at: Date.now(), targetHandle: target?.handle ?? null }
       state.lastLookAt = Date.now()
       state.lastLookTarget = target?.handle ?? null
       return {
@@ -733,7 +774,8 @@ export function createTools(ctx, config) {
     },
     output: text,
     timeoutMs: 60000,
-    isConcurrencySafe: () => true,
+    // It refreshes the shared "last look" state, so two calls must not overlap.
+    isConcurrencySafe: () => false,
     async execute(args) {
       const action = args.action
       const target = args.window ? resolveWindow(args.window) : null
@@ -741,9 +783,10 @@ export function createTools(ctx, config) {
 
       if (WRITE_ACTIONS.has(action)) {
         let controlName = ''
-        if (action === 'invoke') {
-          // Read the button's name before pressing it: a button called "删除" must not
-          // be reachable without the partner's go-ahead.
+        let password = false
+        if (action === 'invoke' || action === 'setvalue') {
+          // Read the control's name and nature before touching it: a button called "删除"
+          // must not be reachable without asking, and a password field is not a text box.
           try {
             const probe = await uia({
               action: 'rect',
@@ -752,10 +795,13 @@ export function createTools(ctx, config) {
               ...(args.name !== undefined ? { name: args.name } : {}),
               ...(args.controlType !== undefined ? { controlType: args.controlType } : {}),
             }, { timeoutMs: 8000 })
-            if (probe.ok) controlName = String(probe.element?.name ?? '')
-          } catch { /* the invoke below will report the real failure */ }
+            if (probe.ok) {
+              controlName = String(probe.element?.name ?? '')
+              password = Boolean(probe.element?.meta?.password)
+            }
+          } catch { /* the action below will report the real failure */ }
         }
-        const verdict = gate(`uia:${action}`, args, config, { controlName })
+        const verdict = gate(`uia:${action}`, args, config, { controlName, password })
         if (!verdict.allow) return explainRefusal(verdict)
         const stale = freshnessRefusal(config, target)
         if (stale) return stale
@@ -806,11 +852,13 @@ export function createTools(ctx, config) {
         return `窗口：${JSON.stringify(r.name)} 类型=${r.type} 位置=${r.rect ? `${r.rect.width}x${r.rect.height}@${r.rect.x},${r.rect.y}` : '未知'} 可用模式=${(r.patterns ?? []).join(',') || '无'}`
       }
       if (args.action === 'text') {
+        if (result.password) return `${args.path ? `控件 ${args.path}` : '这个控件'} 是密码框，内容不读出来（已隐藏）。`
         const body = String(result.text ?? '')
         const where = args.path ? `控件 ${args.path}` : args.name ? `「${args.name}」` : '窗口'
         const head = `${where} 读到 ${body.length} 个字符（${result.via ?? 'UIA'}${result.truncated ? '，已按 maxLength 截断' : ''}）`
         return body ? `${head}\n\n${body}` : `${head}\n\n（这里是空的，没有文字可读）`
       }
+      if (result.password) return `UIA ${args.action} 完成：这是密码框，值已隐藏。`
       return `UIA ${args.action} 完成${result.value !== undefined ? `，当前值：${JSON.stringify(result.value)}` : ''}${result.invoked ? `，控件：${JSON.stringify(result.invoked.name ?? '')}` : ''}`
     },
   })
@@ -872,7 +920,7 @@ export function createTools(ctx, config) {
         if (stale) return stale
       }
 
-      const point = pointOf(args)
+      const point = pointOf(args, target)
 
       if (target) {
         const focused = focusWindow(target.handle)
@@ -1035,7 +1083,7 @@ export function createTools(ctx, config) {
           if (driven?.handled) {
             notes = [...driven.notes]
           } else {
-            notes = performAction(step.action, step, config, { point: driven?.point ?? pointOf(step), target: stepTarget })
+            notes = performAction(step.action, step, config, { point: driven?.point ?? pointOf(step, stepTarget), target: stepTarget })
             if (driven?.notes?.length) notes.unshift(...driven.notes)
           }
           rows.push(`  ${i + 1}. ✓ ${String(Date.now() - t0).padStart(4)}ms  ${step.action} — ${notes.join('；')}`)

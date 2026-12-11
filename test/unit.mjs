@@ -62,6 +62,8 @@ equal('往记事本里打字免确认', gate('type', { text: 'hi' }, {}, { proce
 equal('按「删除」按钮要确认', gate('uia:invoke', {}, {}, { controlName: '删除' }).allow, false)
 equal('按「提交订单」按钮要确认', gate('uia:invoke', {}, {}, { controlName: '提交订单' }).allow, false)
 equal('按普通按钮免确认', gate('uia:invoke', {}, {}, { controlName: '新建' }).allow, true)
+equal('往密码框写值要确认', gate('uia:setvalue', {}, {}, { password: true }).allow, false)
+equal('往普通输入框写值免确认', gate('uia:setvalue', {}, {}, { password: false }).allow, true)
 equal('写剪贴板默认要确认', gate('clipboard:set', { text: 'x' }, {}).allow, false)
 equal('clipboard=allow 时直接写', gate('clipboard:set', { text: 'x' }, { clipboard: 'allow' }).allow, true)
 
