@@ -237,14 +237,24 @@ DSH 的插件加载器按**解析后的模块地址**缓存 ESM 模块。包名�
 
 想让改动立刻生效，有两条路：
 
-1. **重启 DSH**（最省事，也最稳）。
-2. **开发模式**：把条目的 `name` 从包名改成本地文件的绝对地址，地址一变就是一个新模块，不用重启就能热更新：
+1. **重启 DSH**（唯一能保证所有文件都换新的办法）。
+2. **开发模式**：把条目的 `name` 从包名改成本地文件的绝对地址，并在地址后带 `?v=N`：
 
 ```yaml
 - insert:
     - id: dsh-screen
-      name: file:///E:/DeepSeek%20Harness/task-screen/dsh-screen/src/index.js
+      name: file:///E:/DeepSeek%20Harness/task-screen/dsh-screen/src/index.js?v=1
 ```
+
+改完代码把 `v` 递增、再禁用→启用条目，**入口文件**就会重新加载。
+
+> ⚠️ **`?v=` 只对入口文件有效。** `index.js` 里 `import './safety.js'` 这种**相对导入不带查询串**，地址没变，加载器照样返回内存里那份旧模块。所以：
+>
+> - 只改 `index.js` 的导出名不变的部分 → 升 `?v=` 就够；
+> - 改了 `tools.js` / `safety.js` 等被 import 的模块，**或者改动涉及新增/改名的导出** → 必须**重启 DSH**，否则会看到 `does not provide an export named 'xxx'`；
+> - 只改被 import 模块的函数体也一样，缓存里还是旧的。
+>
+> 一句话：`?v=` 只调入口，改共享模块就重启。0.7.0 开发时踩过一次。
 
 发布时记得改回包名 `dsh-screen`——文件地址绑定的是开发机上的路径，拷给别人就断了。
 
