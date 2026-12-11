@@ -7,6 +7,7 @@
 ### 安全
 
 - **确认走宿主审批**。新增 `confirm: ask | token | off`，默认 `ask`：插件在 `tools/pre-execute` 里返回 `ask`，由 DSH 的审批界面问你，批准是宿主签发的一次性授权并进会话审计日志；没有应答者的部署失败关闭。`token` 保留原来的本地确认票作为后备，`off` 完全不问。
+- **八类敏感动作逐个可配**。`sensitive.open / close / hotkey / shellType / dangerousName / passwordField / clipboardSet / controlPath`，每项 `false` 即不再询问。**关闭窗口默认改为不问**——它走 `WM_CLOSE`，程序自己会问是否保存，而每次关窗都弹窗会让人无脑点允许，反而稀释真正重要的确认。原 `clipboard: confirm|allow` 被 `sensitive.clipboardSet` 取代。
 - **`screen_uia` 不再绕过安全闸**。`invoke` / `setvalue` / `select` / `focus` 现在走同一张闸门；只读模式下这四个动作直接拒绝。`screen_act` / `screen_sequence` 带 `control` 走的 UIA 赋值与调用，同样要过闸。
 - **确认从"自己填个 true"换成一次性确认票**。敏感动作被拦时返回 `confirmToken`：60 秒有效、用一次作废、且绑定动作参数与目标进程/控件——换程序、换参数都作废。`confirmed: true` 不再有任何效果。
 - **往终端里打字算高危**。目标进程是 cmd / PowerShell / Windows Terminal / WSL / SSH 等时，`type` 需要确认票——那等价于执行命令。

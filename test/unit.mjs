@@ -58,7 +58,7 @@ equal('同一张票第二次——不放行', gate('open', { app: 'notepad.exe',
 
 // ---- gate: 危险目标识别
 equal('allowRisky 时 open 直接过', gate('open', { app: 'notepad.exe' }, { allowRisky: true }).allow, true)
-equal('close 默认要确认', gate('close', { window: 'x' }, {}).allow, false)
+equal('close 默认不追问（走 WM_CLOSE，程序自己会问保存）', gate('close', { window: 'x' }, {}).allow, true)
 equal('危险热键要确认', gate('hotkey', { keys: 'alt+f4' }, {}).allow, false)
 equal('安全热键直接放行', gate('hotkey', { keys: 'ctrl+c' }, {}).allow, true)
 equal('往 cmd 里打字要确认', gate('type', { text: 'dir' }, {}, { process: 'cmd.exe' }).allow, false)
@@ -70,7 +70,7 @@ equal('按普通按钮免确认', gate('uia:invoke', {}, {}, { controlName: '新
 equal('往密码框写值要确认', gate('uia:setvalue', {}, {}, { password: true }).allow, false)
 equal('往普通输入框写值免确认', gate('uia:setvalue', {}, {}, { password: false }).allow, true)
 equal('写剪贴板默认要确认', gate('clipboard:set', { text: 'x' }, {}).allow, false)
-equal('clipboard=allow 时直接写', gate('clipboard:set', { text: 'x' }, { clipboard: 'allow' }).allow, true)
+equal('sensitive.clipboardSet=false 时直接写', gate('clipboard:set', { text: 'x' }, { sensitive: { clipboardSet: false } }).allow, true)
 
 // ---- gate: 确认方式（宿主审批 / 本地票据 / 不确认）
 equal('confirm=ask：交给宿主问，插件侧放行', gate('open', { app: 'x' }, { confirm: 'ask' }).allow, true)
@@ -83,6 +83,19 @@ equal('认得出往终端打字', Boolean(describeRisk('type', { text: 'x' }, {}
 equal('认得出危险按钮名', Boolean(describeRisk('uia:invoke', {}, {}, { controlName: '提交订单' })), true)
 equal('认得出往密码框写值', Boolean(describeRisk('uia:setvalue', {}, {}, { password: true })), true)
 equal('普通点击不敏感', describeRisk('click', {}, {}, {}), null)
+
+// ---- 八类敏感动作各自可关
+const off = (key) => ({ sensitive: { [key]: false } })
+const token = { confirm: 'token' }
+equal('关掉 open 就不再问', gate('open', { app: 'x' }, { ...token, ...off('open') }).allow, true)
+equal('close 默认不问', gate('close', { window: 'x' }, token).allow, true)
+equal('显式打开 close 又会问', gate('close', { window: 'x' }, { ...token, sensitive: { close: true } }).allow, false)
+equal('关掉 hotkey', gate('hotkey', { keys: 'alt+f4' }, { ...token, ...off('hotkey') }).allow, true)
+equal('关掉 shellType', gate('type', { text: 'x' }, { ...token, ...off('shellType') }, { process: 'cmd.exe' }).allow, true)
+equal('关掉 dangerousName', gate('uia:invoke', {}, { ...token, ...off('dangerousName') }, { controlName: '删除' }).allow, true)
+equal('关掉 passwordField', gate('uia:setvalue', {}, { ...token, ...off('passwordField') }, { password: true }).allow, true)
+equal('关掉 clipboardSet', gate('clipboard:set', { text: 'x' }, { ...token, ...off('clipboardSet') }).allow, true)
+equal('没关的仍会问（open 除外都关，只剩 open）', gate('open', { app: 'x' }, { ...token, sensitive: { close: false, hotkey: false } }).allow, false)
 
 // ---- splitAppSpec: how an app string is split before ShellExecute
 equal('裸 exe', splitAppSpec('notepad.exe'), { file: 'notepad.exe', params: null })

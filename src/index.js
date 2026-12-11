@@ -9,7 +9,7 @@
 import { z, hasHostRuntime } from './runtime.js'
 import { join } from 'node:path'
 import { createTools, approvalDecision } from './tools.js'
-import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
+import { DEFAULT_SAFE_HOTKEYS, DEFAULT_SENSITIVE } from './safety.js'
 import { screenMetrics } from './win32.js'
 import { shotDir } from './capture.js'
 import { sweepShots } from './retention.js'
@@ -42,9 +42,9 @@ const DEFAULTS = {
   overlayIdleMs: 1600,
   cancelOnEsc: false,
   safeHotkeys: DEFAULT_SAFE_HOTKEYS,
-  clipboard: 'confirm',
   freshLookScope: 'target',
   confirm: 'ask',
+  sensitive: DEFAULT_SENSITIVE,
   audit: true,
   auditDir: '',
   auditRetentionDays: 7,
@@ -69,7 +69,16 @@ export const Config = hasHostRuntime
     overlayIdleMs: z.number().default(1600).description('最后一次动作之后，状态条再停留多久才消失'),
     cancelOnEsc: z.boolean().default(false).description('额外保险：按 Esc 中断正在跑的动作/批次（默认关，敏感操作本身已有确认）'),
     safeHotkeys: z.array(z.string()).default(DEFAULT_SAFE_HOTKEYS).description('免确认的快捷键组合白名单；单个按键永远免确认，不在名单里的组合要一次性确认票'),
-    clipboard: z.union(['confirm', 'allow']).default('confirm').description('剪贴板写入策略：confirm=要确认票，allow=直接写'),
+    sensitive: z.object({
+      open: z.boolean().default(true).description('启动程序要确认'),
+      close: z.boolean().default(false).description('关闭窗口要确认（默认关：走 WM_CLOSE，程序自己会问是否保存）'),
+      hotkey: z.boolean().default(true).description('不在白名单里的组合键要确认'),
+      shellType: z.boolean().default(true).description('往终端窗口里打字要确认'),
+      dangerousName: z.boolean().default(true).description('控件名像「删除/卸载/提交/支付」时要确认'),
+      passwordField: z.boolean().default(true).description('往密码框写值或打字要确认'),
+      clipboardSet: z.boolean().default(true).description('写剪贴板要确认'),
+      controlPath: z.boolean().default(true).description('按控件路径点击/打字要确认'),
+    }).description('每一类敏感动作是否询问；把某一项设为 false 就不再问这一类'),
     freshLookScope: z.union(['target', 'any']).default('target').description('“动手前先看”的范围：target=必须看过同一个窗口，any=看过任意窗口即可'),
     confirm: z.union(['ask', 'token', 'off']).default('ask').description('敏感动作怎么确认：ask=走宿主的审批弹窗（推荐），token=用插件发的一次性确认票，off=完全不确认'),
     audit: z.boolean().default(true).description('把每次动作记进本地审计日志（不记输入内容，只记长度）'),
@@ -83,6 +92,8 @@ export const Config = hasHostRuntime
 
 function resolveConfig(config) {
   const merged = { ...DEFAULTS, ...(config ?? {}) }
+  // A partial `sensitive` mapping must not blank the categories it did not mention.
+  merged.sensitive = { ...DEFAULT_SENSITIVE, ...(config?.sensitive ?? {}) }
   merged.shotDir = merged.shotDir ? shotDir(merged.shotDir) : shotDir()
   merged.auditDir = merged.audit ? (merged.auditDir || join(merged.shotDir, '..')) : ''
   return merged

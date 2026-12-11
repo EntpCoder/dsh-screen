@@ -9,7 +9,7 @@ import {
 } from './win32.js'
 import { grab, describeDesktop, settle } from './capture.js'
 import { uia, uiaWorkerStatus } from './uia.js'
-import { gate, explainRefusal, pendingTickets, describeRisk } from './safety.js'
+import { gate, explainRefusal, pendingTickets, describeRisk, sensitiveEnabled } from './safety.js'
 import { splitAppSpec } from './app-spec.js'
 import { pulseOverlay, overlayStatus } from './overlay.js'
 import { record as audit, auditFile } from './audit.js'
@@ -618,7 +618,9 @@ export function approvalDecision(toolName, args = {}, config = {}) {
     return describeRisk(action, callArgs, config, { process: targetProcess(target) })
   }
   const controlRisk = (callArgs) => (
-    callArgs?.control && ['click', 'double_click', 'type'].includes(callArgs.action)
+    callArgs?.control
+      && ['click', 'double_click', 'type'].includes(callArgs.action)
+      && sensitiveEnabled(config, 'controlPath')
       ? `要操作控件 ${callArgs.control}（可能是按钮或输入框）`
       : null
   )

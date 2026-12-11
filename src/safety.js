@@ -13,9 +13,6 @@ import { createHash, randomBytes } from 'node:crypto'
 /** Actions that change nothing and may therefore run even in read-only mode. */
 export const READONLY_ALLOWED = new Set(['move'])
 
-/** Actions that always need the partner's go-ahead, whatever the target. */
-const RISKY_ACTIONS = new Set(['close', 'open'])
-
 /** Control names that mean "this button finishes or destroys something". */
 const DANGEROUS_CONTROL = /删除|移除|清空|卸载|格式化|恢复出厂|重置|注销|退出登录|提交|支付|付款|转账|下单|购买|确认订单|delete|remove|uninstall|format|reset|erase|wipe|submit|pay|purchase|checkout|transfer|sign out|log out/i
 
@@ -173,12 +170,34 @@ export function describeRisk(action, args, config, context = {}) {
  * Is this action sensitive, and why?
  * @returns {string|null} reason, or null when it may run without asking
  */
-function sensitivity(action, args, config, context) {
-  if (RISKY_ACTIONS.has(action)) {
-    return action === 'close' ? '关闭窗口' : '启动新程序'
-  }
+/**
+ * Which categories of action need a human's go-ahead. Every one of them is a config key
+ * (`sensitive.<key>`), because "how much should this machine ask me" is the user's call,
+ * not a policy the plugin should hard-code. Defaults are the cautious reading of each risk.
+ */
+export const DEFAULT_SENSITIVE = {
+  open: true,          // 启动程序：以用户身份运行任意 exe / 协议
+  close: false,        // 关闭窗口：走 WM_CLOSE，程序自己会问"保存吗"，默认不问
+  hotkey: true,        // 不在白名单里的组合键：可能锁屏、切走前台、关窗口
+  shellType: true,     // 往终端打字：等于执行命令
+  dangerousName: true, // 控件名像"删除/卸载/提交/支付"：一次点击就能造成后果
+  passwordField: true, // 往密码框写值：凭据相关
+  clipboardSet: true,  // 写剪贴板：可配合 ctrl+v 带进任何输入框
+  controlPath: true,   // 带 control 的点击/打字：执行前不知道按钮叫什么，保守询问
+}
 
-  if (action === 'hotkey') {
+/** Is one sensitive category switched on? Missing settings fall back to the defaults. */
+export function sensitiveEnabled(config, key) {
+  const table = config?.sensitive ?? {}
+  const value = table[key]
+  return value === undefined ? DEFAULT_SENSITIVE[key] !== false : value !== false
+}
+
+function sensitivity(action, args, config, context) {
+  if (action === 'open' && sensitiveEnabled(config, 'open')) return '启动新程序'
+  if (action === 'close' && sensitiveEnabled(config, 'close')) return '关闭窗口'
+
+  if (action === 'hotkey' && sensitiveEnabled(config, 'hotkey')) {
     const why = hotkeyRisk(args?.keys ?? '', config?.safeHotkeys)
     if (why) return `这个快捷键${why}`
     return null
@@ -186,30 +205,36 @@ function sensitivity(action, args, config, context) {
 
   if (action === 'type') {
     const process = context?.process ?? ''
-    if (isShellProcess(process)) {
+    if (sensitiveEnabled(config, 'shellType') && isShellProcess(process)) {
       return `往终端窗口（${process}）里打字等于执行命令`
     }
-    if (context?.controlName && controlNameLooksDangerous(context.controlName)) {
+    if (sensitiveEnabled(config, 'dangerousName') && context?.controlName && controlNameLooksDangerous(context.controlName)) {
       return `输入的目标是「${context.controlName}」，看起来会提交或删除东西`
+    }
+    if (sensitiveEnabled(config, 'passwordField') && context?.password) {
+      return '要往密码框里打字'
     }
     return null
   }
 
   if (action === 'uia:invoke') {
     const name = context?.controlName ?? ''
-    if (name && controlNameLooksDangerous(name)) return `要按的按钮「${name}」看起来会删除或提交东西`
+    if (sensitiveEnabled(config, 'dangerousName') && name && controlNameLooksDangerous(name)) {
+      return `要按的按钮「${name}」看起来会删除或提交东西`
+    }
     return null
   }
 
   if (action === 'uia:setvalue') {
-    if (context?.password) return '要往密码框里写内容'
+    if (sensitiveEnabled(config, 'passwordField') && context?.password) return '要往密码框里写内容'
     const name = context?.controlName ?? ''
-    if (name && controlNameLooksDangerous(name)) return `输入的目标是「${name}」，看起来会提交或删除东西`
+    if (sensitiveEnabled(config, 'dangerousName') && name && controlNameLooksDangerous(name)) {
+      return `输入的目标是「${name}」，看起来会提交或删除东西`
+    }
     return null
   }
 
-  if (action === 'clipboard:set') {
-    if (config?.clipboard === 'allow') return null
+  if (action === 'clipboard:set' && sensitiveEnabled(config, 'clipboardSet')) {
     return '改写剪贴板（可能被后续的 ctrl+v 带进任何输入框）'
   }
 
