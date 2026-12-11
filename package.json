@@ -65,10 +65,10 @@
   "author": "ql0423",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ql0423/dsh-screen.git"
+    "url": "git+https://github.com/EntpCoder/dsh-screen.git"
   },
-  "homepage": "https://github.com/ql0423/dsh-screen#readme",
+  "homepage": "https://github.com/EntpCoder/dsh-screen#readme",
   "bugs": {
-    "url": "https://github.com/ql0423/dsh-screen/issues"
+    "url": "https://github.com/EntpCoder/dsh-screen/issues"
   }
 }
