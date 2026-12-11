@@ -7,7 +7,9 @@
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
   "files": [
     "src",
@@ -15,6 +17,8 @@
     "README.md",
     "NOTES.md",
     "CHANGELOG.md",
+    "locale/*.json",
+    "icon.svg",
     "docs",
     "!docs/*.mp4",
     "LICENSE"
