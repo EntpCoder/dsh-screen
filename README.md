@@ -129,7 +129,7 @@ cancelOnEsc: true     # 打开后，按 Esc 可以中断正在跑的动作/批�
 
 - 截图写在 `shotDir`（默认 `%TEMP%\dsh-screen\shots`），**默认保留 24 小时、最多 200 张**，超出的自动删；只删本插件自己命名的那三种文件，同一目录里别的东西不碰。
 - `excludeProcesses` 里的程序**永远不截**：单独截那个窗口会直接拒绝；整屏截图会把它的窗口区域涂黑。默认已包含 KeePass / 1Password / Bitwarden 等密码管理器。
-- 动作记进 `auditLog`（默认截图目录旁边的 `actions.jsonl`），一行一个 JSON：时间、工具、动作、是否拦下及原因、目标窗口/进程、**输入文本只记长度不记内容**。
+- 动作记进 `auditDir` 里的**按天文件** `actions-YYYYMMDD.jsonl`，一行一个 JSON：时间、工具、动作、是否拦下及原因、目标窗口/进程、**输入文本只记长度不记内容**。默认保留 **7 天**，启动时和跨天时清理；`auditRetentionDays: 0` 才永久保留，`audit: false` 整个关掉。
 
 ## 配置
 
@@ -138,27 +138,40 @@ cancelOnEsc: true     # 打开后，按 Esc 可以中断正在跑的动作/批�
 ```yaml
 - id: dsh-screen
   config:
-    readOnly: false       # true = 只能看，不能动
-    allowRisky: false     # true = 敏感动作免确认（不建议）
-    shotDir: ''           # 截图目录，默认 %TEMP%\dsh-screen\shots
-    observeMaxWidth: 1280 # 动作后自动截图的最大宽度
-    observeMaxHeight: 900
-    typeDelayMs: 0        # 逐字输入间隔；某些老程序要 5~20ms
-    requireFreshLookSeconds: 120  # 动手前多久内必须看过屏幕；0 = 不检查
-    settleMs: 180         # 动作后等画面重绘多久再截图；0 = 立刻拍
-    maxSequenceSteps: 24  # screen_sequence 一批最多几步
-    uiaMinControls: 3     # screen_look 的 auto 模式里，UIA 至少给出几个可操作控件才不截图
-    overlay: true         # 动手时在屏幕顶部显示「DSH 正在操作你的电脑」
-    overlayIdleMs: 1600   # 最后一次动作后状态条再停留多久
-    cancelOnEsc: false    # true = 按 Esc 可中断动作/批次（选用）
-    safeHotkeys: []       # 免确认的快捷键组合白名单（默认一组常用组合；单个按键永远免确认）
-    clipboard: confirm    # confirm = 写剪贴板要确认票；allow = 直接写
-    freshLookScope: target # target = 动手前必须看过同一个窗口；any = 看过任意窗口即可
-    audit: true           # 每次动作记进本地审计日志（不记输入内容，只记长度）
-    auditLog: ''          # 日志路径，默认截图目录旁边的 actions.jsonl
-    shotRetentionHours: 24 # 截图保留小时数，超时自动删；0 = 不按时间删
-    shotMaxFiles: 200     # 最多留多少张，超出删最旧的
-    excludeProcesses: []  # 这些程序的窗口不截（默认已含 KeePass/1Password/Bitwarden 等）
+    # ---- 权限 ----
+    readOnly: false            # true = 只能看不能动：点击/打字/UIA 写/切前台/写剪贴板全部拒绝
+    allowRisky: false          # true = 敏感动作不再要确认票（等于拆掉闸门，不建议）
+
+    # ---- 截图 ----
+    shotDir: ""                # 截图目录；留空 = %TEMP%\dsh-screen\shots
+    observeMaxWidth: 1280      # 动作后自动截图的最大宽度（越小越省 token）
+    observeMaxHeight: 900      # 同上，高度
+    shotRetentionHours: 24     # 截图保留几小时，超时自动删；0 = 不按时间删
+    shotMaxFiles: 200          # 最多留多少张，超出删最旧的
+    excludeProcesses: []       # 这些程序的窗口永远不截。不写这一项 = 用内置默认名单
+                               #（KeePass/KeePassXC/1Password/Bitwarden/LastPass/Enpass/Dashlane）；
+                               # 写 [] = 一个都不排除
+
+    # ---- 输入与节奏 ----
+    typeDelayMs: 0             # 逐字输入间隔毫秒；个别老程序要 5~20ms 才不丢字
+    settleMs: 180              # 动作后等画面重绘多久再截图；0 = 立刻拍
+    maxSequenceSteps: 24       # screen_sequence 一批最多几步
+    uiaMinControls: 3          # look 的 auto 模式里，UIA 至少给出几个可操作控件才不截图
+
+    # ---- 安全闸 ----
+    requireFreshLookSeconds: 120   # 动手前多久内必须看过屏幕；缺失/写错按 120 处理，<=0 才关
+    freshLookScope: target         # target = 必须看过同一个窗口；any = 看过任意窗口即可
+    safeHotkeys: []                # 免确认的快捷键组合白名单；不写 = 内置一组常用组合，
+                                   # 单个按键永远免确认，写列表则完全以你写的为准
+    clipboard: confirm             # confirm = 写剪贴板要确认票；allow = 直接写
+    cancelOnEsc: false             # true = 按住 Esc 可中断动作/批次（用户侧刹车）
+
+    # ---- 可见性与审计 ----
+    overlay: true                  # 动手时在屏幕顶部显示「DSH 正在操作你的电脑」
+    overlayIdleMs: 1600            # 最后一次动作后状态条再停留多久
+    audit: true                    # 把每次动作记进本地审计日志（不记输入内容，只记长度）
+    auditDir: ""                   # 日志目录；留空 = 截图目录的上一级
+    auditRetentionDays: 7          # 日志保留几天（按文件名日期清理）；0 = 永久保留
 ```
 
 不想用常驻 UIA worker（比如企业环境不允许长驻进程），设环境变量 `DSH_SCREEN_UIA_WORKER=0`，会退回"每次新起一个 PowerShell"的老路子——功能一样，慢约 400 毫秒。

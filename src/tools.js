@@ -11,7 +11,7 @@ import { grab, describeDesktop, settle } from './capture.js'
 import { uia, uiaWorkerStatus } from './uia.js'
 import { gate, explainRefusal, pendingTickets } from './safety.js'
 import { pulseOverlay, overlayStatus } from './overlay.js'
-import { record as audit } from './audit.js'
+import { record as audit, auditFile } from './audit.js'
 
 const text = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }
 
@@ -1211,6 +1211,7 @@ export function createTools(ctx, config) {
         `UIA worker：${worker.warm ? '热（约 40ms 一次）' : worker.starting ? '正在启动' : '冷（下次约 400ms）'}${cooling}`,
         `状态条：${pill.running ? '在跑' : '没起'}${pill.error ? `（最近报错：${pill.error.slice(0, 80)}）` : ''}`,
         `截图目录：${config.shotDir}`,
+        `审计日志：${config.audit === false ? '关闭' : `${auditFile() || config.auditDir || '（还没写过）'}（保留 ${config.auditRetentionDays ?? 7} 天）`}`,
         `上一张截图：${state.lastShot?.path ?? '（没有；或上一次是无图的 UIA 观察）'}`,
       ].join('\n')
     },

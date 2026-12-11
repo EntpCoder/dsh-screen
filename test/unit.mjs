@@ -4,7 +4,8 @@
 import { gate, hotkeyRisk } from '../src/safety.js'
 import { splitAppSpec } from '../src/win32.js'
 import { sweepShots } from '../src/capture.js'
-import { mkdtempSync, writeFileSync, utimesSync, readdirSync, rmSync } from 'node:fs'
+import { sweepAudit, configureAudit, record, auditFile } from '../src/audit.js'
+import { mkdtempSync, writeFileSync, utimesSync, readdirSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -94,6 +95,20 @@ equal('超过保留期的截图被删掉', sweepShots(dir, { maxAgeMs: 3600 * 10
 equal('文件夹里别人的 png 不动', readdirSync(dir).includes('unrelated.png'), true)
 equal('超出数量的再删最旧的', sweepShots(dir, { maxAgeMs: Infinity, maxFiles: 1 }), 1)
 rmSync(dir, { recursive: true, force: true })
+
+// ---- sweepAudit: 审计日志按天留存，默认 7 天
+const auditDir = mkdtempSync(join(tmpdir(), 'dsh-screen-audit-'))
+configureAudit(auditDir, 7)
+writeFileSync(join(auditDir, 'actions-20200101.jsonl'), '{}\n')
+writeFileSync(join(auditDir, 'actions-20991231.jsonl'), '{}\n')
+writeFileSync(join(auditDir, 'notes.txt'), 'x')
+equal('过期审计日志被删', sweepAudit(7), 1)
+equal('未来日期的文件不动', existsSync(join(auditDir, 'actions-20991231.jsonl')), true)
+equal('非日志文件不动', existsSync(join(auditDir, 'notes.txt')), true)
+record({ tool: 'test' })
+equal('当天文件按日期命名', /actions-\d{8}\.jsonl$/.test(auditFile()), true)
+equal('日志真的写进去了', existsSync(auditFile()), true)
+rmSync(auditDir, { recursive: true, force: true })
 
 console.log(`\n=== ${passed}/${passed + failed} 通过 ===`)
 process.exit(failed ? 1 : 0)

@@ -12,7 +12,7 @@ import { createTools } from './tools.js'
 import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
 import { screenMetrics } from './win32.js'
 import { shotDir, sweepShots } from './capture.js'
-import { configureAudit } from './audit.js'
+import { configureAudit, sweepAudit } from './audit.js'
 import { stopUiaWorker } from './uia.js'
 import { stopOverlay, warmOverlay } from './overlay.js'
 
@@ -44,7 +44,8 @@ const DEFAULTS = {
   clipboard: 'confirm',
   freshLookScope: 'target',
   audit: true,
-  auditLog: '',
+  auditDir: '',
+  auditRetentionDays: 7,
   shotRetentionHours: 24,
   shotMaxFiles: 200,
   excludeProcesses: DEFAULT_EXCLUDED_PROCESSES,
@@ -69,7 +70,8 @@ export const Config = hasHostRuntime
     clipboard: z.union(['confirm', 'allow']).default('confirm').description('剪贴板写入策略：confirm=要确认票，allow=直接写'),
     freshLookScope: z.union(['target', 'any']).default('target').description('“动手前先看”的范围：target=必须看过同一个窗口，any=看过任意窗口即可'),
     audit: z.boolean().default(true).description('把每次动作记进本地审计日志（不记输入内容，只记长度）'),
-    auditLog: z.string().description('审计日志路径，默认截图目录旁边的 actions.jsonl'),
+    auditDir: z.string().description('审计日志目录，默认是截图目录的上一级；按天写 actions-YYYYMMDD.jsonl'),
+    auditRetentionDays: z.number().default(7).description('审计日志保留几天，按文件日期清理；0 = 永久保留'),
     shotRetentionHours: z.number().default(24).description('截图保留多少小时，超过就自动删（0 = 不按时间删）'),
     shotMaxFiles: z.number().default(200).description('最多保留多少张截图，超出删最旧的'),
     excludeProcesses: z.array(z.string()).default(DEFAULT_EXCLUDED_PROCESSES).description('这些程序的窗口永远不截（整屏截图里会被涂黑）'),
@@ -79,9 +81,7 @@ export const Config = hasHostRuntime
 function resolveConfig(config) {
   const merged = { ...DEFAULTS, ...(config ?? {}) }
   merged.shotDir = merged.shotDir ? shotDir(merged.shotDir) : shotDir()
-  merged.auditLog = merged.audit
-    ? (merged.auditLog || join(merged.shotDir, '..', 'actions.jsonl'))
-    : ''
+  merged.auditDir = merged.audit ? (merged.auditDir || join(merged.shotDir, '..')) : ''
   return merged
 }
 
@@ -91,7 +91,11 @@ export function apply(ctx, config) {
 
   // Audit log and retention are set up before anything can act, so the very first action
   // is already recorded and the first frame is not written into a folder nobody prunes.
-  configureAudit(resolved.auditLog)
+  configureAudit(resolved.auditDir, resolved.auditRetentionDays)
+  try {
+    const dropped = sweepAudit(resolved.auditRetentionDays)
+    if (dropped) ctx.logger?.info?.(`[dsh-screen] 清理了 ${dropped} 个过期审计日志`)
+  } catch { /* retention is best-effort */ }
   try {
     const hours = Number(resolved.shotRetentionHours ?? 24)
     const removed = sweepShots(resolved.shotDir, {
