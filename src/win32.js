@@ -1,8 +1,8 @@
 // Win32 bindings through koffi: screen capture, window enumeration, SendInput.
 // Everything is in PHYSICAL pixels; the host process sets no DPI virtualization for us.
 import koffi from 'koffi'
-import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { powershellPath } from './pwsh.js'
 
 const user32 = koffi.load('user32.dll')
 const gdi32 = koffi.load('gdi32.dll')
@@ -658,27 +658,11 @@ export function shellOpen(file, params = null) {
 }
 
 /**
- * Split an app spec into (file, parameters): "notepad.exe" → itself, "msedge.exe https://x"
- * → the exe plus its argument, and a quoted or existing path with spaces stays one file.
+ * Split an app spec into (file, parameters). The implementation lives in ./app-spec.js so
+ * it can be tested without loading this module's FFI bindings; re-exported here because
+ * callers have always imported it from win32.
  */
-export function splitAppSpec(spec) {
-  const raw = String(spec ?? '').trim()
-  if (!raw) return null
-  const quoted = raw.match(/^"(.+?)"\s*(.*)$/)
-  if (quoted) return { file: quoted[1], params: quoted[2] || null }
-  if (/^[a-z]+:\/\//i.test(raw)) return { file: raw, params: null }
-  const space = raw.indexOf(' ')
-  if (space > 0) {
-    const head = raw.slice(0, space)
-    const rest = raw.slice(space + 1).trim()
-    // "C:\Program Files\App\app.exe" — a real path with a space must not be split.
-    try {
-      if (!existsSync(head) && existsSync(raw)) return { file: raw, params: null }
-    } catch { /* a URL-ish or odd string: split it */ }
-    return { file: head, params: rest || null }
-  }
-  return { file: raw, params: null }
-}
+export { splitAppSpec } from './app-spec.js'
 
 /**
  * Clipboard change counter. A copy is not instant: the owning app renders the data on
@@ -712,7 +696,7 @@ export function isWindowAlive(hwndRaw) {
  * string splitting in between.
  */
 function runPowerShell(command, timeoutMs = 8000) {
-  const result = spawnSync('powershell.exe', [
+  const result = spawnSync(powershellPath(), [
     '-NoProfile', '-NonInteractive', '-Command', command,
   ], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
   if (result.error) throw new Error(`剪贴板操作失败：${result.error.message}`)

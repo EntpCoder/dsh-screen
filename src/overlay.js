@@ -1,4 +1,4 @@
-/**
+﻿/**
  * The "I am driving your computer" pill.
  *
  * Why it exists: while the agent works, it usually raises other windows, so the user is
@@ -12,6 +12,7 @@
  * losing the indicator must never make the plugin unusable.
  */
 import { spawn } from 'node:child_process'
+import { powershellPath } from './pwsh.js'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -33,7 +34,10 @@ function alive() {
 function ensureChild() {
   if (alive()) return child
   try {
-    child = spawn('powershell.exe', [
+    // The interpreter is an absolute path: a bare name would be resolved through PATH.
+    // -ExecutionPolicy Bypass only lifts the policy for this bundled script, whose path
+    // is fixed inside the package; nothing here is generated or downloaded.
+    child = spawn(powershellPath(), [
       '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'overlay.ps1'),
     ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] })
   } catch (error) {

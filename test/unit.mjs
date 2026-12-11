@@ -1,9 +1,9 @@
-// Unit tests that never touch the desktop: the decisions, not the pixels.
+﻿// Unit tests that never touch the desktop: the decisions, not the pixels.
 //
 // Run: node test/unit.mjs
 import { gate, hotkeyRisk } from '../src/safety.js'
-import { splitAppSpec } from '../src/win32.js'
-import { sweepShots } from '../src/capture.js'
+import { splitAppSpec } from '../src/app-spec.js'
+import { sweepShots } from '../src/retention.js'
 import { sweepAudit, configureAudit, record, auditFile } from '../src/audit.js'
 import { mkdtempSync, writeFileSync, utimesSync, readdirSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'

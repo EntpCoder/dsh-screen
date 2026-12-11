@@ -1,4 +1,4 @@
-/**
+﻿/**
  * dsh-screen — desktop eyes and hands for DSH.
  *
  * Gives the agent the four things a human has when sitting at this PC: see the
@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { createTools } from './tools.js'
 import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
 import { screenMetrics } from './win32.js'
-import { shotDir, sweepShots } from './capture.js'
+import { shotDir } from './capture.js'
+import { sweepShots } from './retention.js'
 import { configureAudit, sweepAudit } from './audit.js'
 import { stopUiaWorker } from './uia.js'
 import { stopOverlay, warmOverlay } from './overlay.js'

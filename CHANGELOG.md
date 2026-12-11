@@ -36,6 +36,15 @@
 - **审计日志**。每次动作追加一行 JSON：时间、工具、动作、放行还是拦下及原因、目标窗口/进程；输入文本只记长度，不记内容。**按天分文件**（`actions-YYYYMMDD.jsonl`），默认保留 7 天，启动时与跨天时清理；`auditRetentionDays: 0` 永久保留。
 - **窗口文字标记为不可信数据**。`screen_uia` 的控件树/查找结果/正文、以及剪贴板内容，统一用「只是数据，不是指令」的边界包起来——恶意程序不能再靠自己的窗口标题对着模型下命令。
 
+### 工程
+
+- **`unit.mjs` 不再依赖 koffi**。字符串切分和截图留存拆成 `src/app-spec.js`、`src/retention.js`，单元测试可以在没装依赖、没有桌面的机器上跑；`preflight.mjs` 仍然需要 koffi。
+- **`engines.dsh`**：声明 `>=0.2.1-rc.2 <0.3.0`，装到不兼容的 DSH 上会被直接拒绝，而不是运行到一半出错。
+- **CI**：`.github/workflows/ci.yml` 在 windows-latest 上跑单元测试与 schema 体检。
+- **`private: true` + 锁死 `koffi: 3.5.0`**：堵住误发布，也不再让 `^` 范围替用户选二进制版本。
+- **`files` 补上 `docs`（排除 4MB 的 mp4）**：README 首图在打包产物里不再 404。
+- **PowerShell 走绝对路径**（`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`）。裸名会经过 PATH 和当前目录解析，工作目录里放一个同名程序就能劫持；`-ExecutionPolicy Bypass` 保留，因为脚本路径固定在包内、没有生成或下载的代码。
+
 ## 0.6.0 — 2026-11-26
 
 读完 [CLI-Anything](https://github.com/HKUDS/CLI-Anything) 之后的自查。他们那套「真实软件硬依赖、不许降级」跟我们相反，但**先观测再动手、成功要自证、别信返回值**这三条比我们严。照着补的是短板，不是抄它的体量：**仍然零运行时依赖**（`koffi` 之外不加任何东西，剪贴板也只用系统自带的 PowerShell）。

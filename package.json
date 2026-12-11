@@ -1,6 +1,7 @@
 {
   "name": "dsh-screen",
   "version": "0.7.0",
+  "private": true,
   "description": "Desktop eyes and hands for DeepSeek Harness: screenshot, window control, UI Automation tree and SendInput mouse/keyboard, all driven from inside DSH — no floating ball, no extra window",
   "type": "module",
   "main": "src/index.js",
@@ -14,6 +15,8 @@
     "README.md",
     "NOTES.md",
     "CHANGELOG.md",
+    "docs",
+    "!docs/*.mp4",
     "LICENSE"
   ],
   "keywords": [
@@ -27,7 +30,8 @@
     "screen"
   ],
   "engines": {
-    "node": ">=22.16.0"
+    "node": ">=22.16.0",
+    "dsh": ">=0.2.1-rc.2 <0.3.0"
   },
   "dsh": {
     "bundle": {
@@ -47,7 +51,7 @@
     }
   },
   "dependencies": {
-    "koffi": "^3.3.4"
+    "koffi": "3.5.0"
   },
   "license": "MIT",
   "author": "ql0423",

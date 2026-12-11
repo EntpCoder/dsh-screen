@@ -6,6 +6,11 @@
 
 没有悬浮球，没有额外的窗口。命令还是在 DSH 里下，插件只在背后提供眼睛和手。
 
+> **装的时候认准来源。** npm 上的 `dsh-screen` 是**另一个人的 macOS 插件**（作者 `williamjinq`），不是这个项目。
+> 本包没有发布到 npm，只能从 git 装：
+> `dsh plugin --profile desktop add github:ql0423/dsh-screen#<commit>`。
+> 包已标 `private: true`，误发布这条路也堵上了。
+
 ```
 主人：帮我在 Navicat 里建个库
 本鱼：screen_look 看一眼 → screen_uia 拿到控件树 → screen_sequence 一气跑完「点新建 → 填名字 → 确定」→ 一张截图给你验收
@@ -187,13 +192,14 @@ pnpm add file:<这个目录>       # 在 profiles/web 里
 
 ## 测试
 
-两条，都能在本机直接跑（不需要装任何测试框架）：
-
 ```bash
-node test/unit.mjs       # 22 条：安全闸/危险热键/参数切分，纯逻辑，不碰桌面
-node test/preflight.mjs  # 工具 schema 体检（宿主那套严格 JSON schema 子集）
-node test/smoke.mjs      # 11 条真机 E2E：开记事本 → 打字 → 读回 → 关闭 → 收尾截图
+node test/unit.mjs       # 52 条：安全闸/确认票/热键白名单/参数切分/留存清理
+                         # 纯逻辑，不装依赖也能跑（不加载 koffi，不碰桌面）
+node test/preflight.mjs  # 工具 schema 体检（宿主那套严格 JSON schema 子集），需要先装依赖
+node test/smoke.mjs      # 真机 E2E：开记事本 → 打字 → 读回 → 关闭 → 收尾截图
 ```
+
+`unit.mjs` 不 import `koffi`：字符串切分和留存清理都被拆成独立模块（`src/app-spec.js`、`src/retention.js`），所以 CI 里跑它不需要安装任何东西。`preflight.mjs` 会构建整套工具，因此需要 koffi，有错时会以非零退出码失败。
 
 `smoke.mjs` 会真的开一个记事本、打两行字、用 UIA 把字读回来核对、再关掉；它按 **handle** 定位窗口而不是按标题（同时开着两个记事本时，按标题会认错人）。
 

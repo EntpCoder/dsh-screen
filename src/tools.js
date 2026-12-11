@@ -1,15 +1,16 @@
-// The tool surface: what the agent can call to see and drive the Windows desktop.
+﻿// The tool surface: what the agent can call to see and drive the Windows desktop.
 import { defineTool } from './runtime.js'
 import {
   listWindows, foregroundWindow, focusWindow, windowHandleByTitle, closeWindow,
   click, drag, scroll, tryMoveCursor, cursorPosition, typeText, pressKey, hotkey,
-  processNameOfPid, screenMetrics, isKeyDown, shellOpen, splitAppSpec,
+  processNameOfPid, screenMetrics, isKeyDown, shellOpen,
   isWindowAlive, readClipboardText, writeClipboardText, clipboardSequence,
   rectOfWindow, handleFromNumber,
 } from './win32.js'
 import { grab, describeDesktop, settle } from './capture.js'
 import { uia, uiaWorkerStatus } from './uia.js'
 import { gate, explainRefusal, pendingTickets } from './safety.js'
+import { splitAppSpec } from './app-spec.js'
 import { pulseOverlay, overlayStatus } from './overlay.js'
 import { record as audit, auditFile } from './audit.js'
 

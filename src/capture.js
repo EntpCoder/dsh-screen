@@ -1,10 +1,11 @@
 // Screenshot pipeline: Win32 pixels -> downscaled RGB -> PNG on disk, plus a JSON-friendly summary.
-import { mkdirSync, writeFileSync, statSync, readdirSync, unlinkSync } from 'node:fs'
+import { mkdirSync, writeFileSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { captureRect, captureWindow, bgraToRgb, screenMetrics, foregroundWindow, handleFromNumber, rectOfWindow, listWindows, cursorPosition, processNameOfPid } from './win32.js'
 import { encodePng, downscale } from './png.js'
+import { maybeSweep } from './retention.js'
 
 let shotDirCache = null
 
@@ -23,51 +24,6 @@ export function shotDir(configured) {
   mkdirSync(dir, { recursive: true })
   shotDirCache = dir
   return dir
-}
-
-/** Only files this plugin wrote are ever swept — never anything else in the folder. */
-const SHOT_FILE = /^(screen|look|after)-[\d-]+\.png$/
-
-let lastSweep = 0
-
-/**
- * Delete old screenshots.
- *
- * A full-screen frame is the most sensitive thing this plugin writes, and nothing ever
- * deleted them: they piled up in %TEMP% for as long as the machine lived. Retention is
- * bounded by age and by count, and only files matching our own naming pattern are touched.
- *
- * @param {string} dir
- * @param {{maxAgeMs?:number, maxFiles?:number}} options
- * @returns {number} how many files were removed
- */
-export function sweepShots(dir, { maxAgeMs = 24 * 3600 * 1000, maxFiles = 200 } = {}) {
-  let removed = 0
-  try {
-    const entries = readdirSync(dir)
-      .filter(name => SHOT_FILE.test(name))
-      .map(name => {
-        const path = join(dir, name)
-        try { return { path, mtime: statSync(path).mtimeMs } } catch { return null }
-      })
-      .filter(Boolean)
-      .sort((a, b) => b.mtime - a.mtime)
-    const now = Date.now()
-    for (let index = 0; index < entries.length; index++) {
-      const stale = index >= maxFiles || now - entries[index].mtime > maxAgeMs
-      if (!stale) continue
-      try { unlinkSync(entries[index].path); removed++ } catch { /* someone else got it */ }
-    }
-  } catch { /* the directory may not exist yet */ }
-  return removed
-}
-
-/** Sweep at most once every five minutes, from whichever frame is grabbed next. */
-function maybeSweep(dir, options) {
-  const now = Date.now()
-  if (now - lastSweep < 5 * 60 * 1000) return
-  lastSweep = now
-  sweepShots(dir, options)
 }
 
 /** Black out a rectangle given in screen pixels, in the captured RGB buffer. */
