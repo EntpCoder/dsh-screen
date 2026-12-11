@@ -1071,7 +1071,7 @@ export function createTools(ctx, config) {
       if (escPressed(config, state.ignoreEscUntil)) {
         return '⛔ 主人按了 Esc，这一下没发出去（Esc 取消是配置里开着的）。'
       }
-      showDriving(config)
+      showDriving(config, `单步 · ${action}`)
 
       const driven = await uiaStep(args, target, config)
       let notes
@@ -1210,7 +1210,7 @@ export function createTools(ctx, config) {
           rows.push(`  ${i + 1}. ⛔         step — 主人按了 Esc，剩下 ${steps.length - i} 步一步没发`)
           break
         }
-        showDriving(config, `第 ${i + 1}/${steps.length} 步`)
+        showDriving(config, `批量 ${i + 1}/${steps.length} · ${step.action}`)
         try {
           let stepTarget = target
           if (step.window) {
