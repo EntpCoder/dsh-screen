@@ -1,4 +1,4 @@
-﻿/**
+/**
  * dsh-screen — desktop eyes and hands for DSH.
  *
  * Gives the agent the four things a human has when sitting at this PC: see the
@@ -8,7 +8,7 @@
  */
 import { z, hasHostRuntime } from './runtime.js'
 import { join } from 'node:path'
-import { createTools } from './tools.js'
+import { createTools, approvalDecision } from './tools.js'
 import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
 import { screenMetrics } from './win32.js'
 import { shotDir } from './capture.js'
@@ -44,6 +44,7 @@ const DEFAULTS = {
   safeHotkeys: DEFAULT_SAFE_HOTKEYS,
   clipboard: 'confirm',
   freshLookScope: 'target',
+  confirm: 'ask',
   audit: true,
   auditDir: '',
   auditRetentionDays: 7,
@@ -70,6 +71,7 @@ export const Config = hasHostRuntime
     safeHotkeys: z.array(z.string()).default(DEFAULT_SAFE_HOTKEYS).description('免确认的快捷键组合白名单；单个按键永远免确认，不在名单里的组合要一次性确认票'),
     clipboard: z.union(['confirm', 'allow']).default('confirm').description('剪贴板写入策略：confirm=要确认票，allow=直接写'),
     freshLookScope: z.union(['target', 'any']).default('target').description('“动手前先看”的范围：target=必须看过同一个窗口，any=看过任意窗口即可'),
+    confirm: z.union(['ask', 'token', 'off']).default('ask').description('敏感动作怎么确认：ask=走宿主的审批弹窗（推荐），token=用插件发的一次性确认票，off=完全不确认'),
     audit: z.boolean().default(true).description('把每次动作记进本地审计日志（不记输入内容，只记长度）'),
     auditDir: z.string().description('审计日志目录，默认是截图目录的上一级；按天写 actions-YYYYMMDD.jsonl'),
     auditRetentionDays: z.number().default(7).description('审计日志保留几天，按文件日期清理；0 = 永久保留'),
@@ -122,6 +124,32 @@ export function apply(ctx, config) {
       warmOverlay()
     } catch (error) {
       ctx.logger?.warn?.(`[dsh-screen] overlay unavailable, actions still work: ${error?.message ?? error}`)
+    }
+  }
+
+  // Route sensitive calls through the host's approval seam: `tools/pre-execute` may return
+  // `ask`, which the deployment answers with a human (or a machine) before dispatch. The
+  // result is a real one-shot approval recorded in the session audit log, not a boolean the
+  // model wrote for itself. Deployments without an answerer fail closed, which is why the
+  // ticket flow stays available as an explicit fallback.
+  if (resolved.confirm === 'ask') {
+    try {
+      ctx.on('tools/pre-execute', async (exec, next) => {
+        const name = String(exec?.name ?? '')
+        if (!name.startsWith('screen_')) return next()
+        let why = null
+        try {
+          why = approvalDecision(name, exec.arguments ?? {}, resolved)
+        } catch {
+          return next() // classification failed: the tool body still fails closed
+        }
+        if (!why) return next()
+        return { kind: 'ask', reason: why, displayReason: { en: why, zh: why } }
+      })
+    } catch (error) {
+      // An older host without the event would silently never ask; fall back to tickets.
+      resolved.confirm = 'token'
+      ctx.logger?.warn?.(`[dsh-screen] 接入宿主审批失败，改用确认票：${error?.message ?? error}`)
     }
   }
 

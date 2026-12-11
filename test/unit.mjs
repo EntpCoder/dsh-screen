@@ -1,7 +1,7 @@
-﻿// Unit tests that never touch the desktop: the decisions, not the pixels.
+// Unit tests that never touch the desktop: the decisions, not the pixels.
 //
 // Run: node test/unit.mjs
-import { gate, hotkeyRisk } from '../src/safety.js'
+import { gate, hotkeyRisk, describeRisk } from '../src/safety.js'
 import { splitAppSpec } from '../src/app-spec.js'
 import { sweepShots } from '../src/retention.js'
 import { sweepAudit, configureAudit, record, auditFile } from '../src/audit.js'
@@ -71,6 +71,18 @@ equal('往密码框写值要确认', gate('uia:setvalue', {}, {}, { password: tr
 equal('往普通输入框写值免确认', gate('uia:setvalue', {}, {}, { password: false }).allow, true)
 equal('写剪贴板默认要确认', gate('clipboard:set', { text: 'x' }, {}).allow, false)
 equal('clipboard=allow 时直接写', gate('clipboard:set', { text: 'x' }, { clipboard: 'allow' }).allow, true)
+
+// ---- gate: 确认方式（宿主审批 / 本地票据 / 不确认）
+equal('confirm=ask：交给宿主问，插件侧放行', gate('open', { app: 'x' }, { confirm: 'ask' }).allow, true)
+equal('confirm=off：完全不问', gate('open', { app: 'x' }, { confirm: 'off' }).allow, true)
+equal('confirm=token：仍要确认票', gate('open', { app: 'x' }, { confirm: 'token' }).allow, false)
+equal('没设置 confirm 时按 token 走（保守）', gate('open', { app: 'x' }, {}).allow, false)
+
+// ---- describeRisk：宿主审批与工具体共用同一张分类表
+equal('认得出往终端打字', Boolean(describeRisk('type', { text: 'x' }, {}, { process: 'cmd.exe' })), true)
+equal('认得出危险按钮名', Boolean(describeRisk('uia:invoke', {}, {}, { controlName: '提交订单' })), true)
+equal('认得出往密码框写值', Boolean(describeRisk('uia:setvalue', {}, {}, { password: true })), true)
+equal('普通点击不敏感', describeRisk('click', {}, {}, {}), null)
 
 // ---- splitAppSpec: how an app string is split before ShellExecute
 equal('裸 exe', splitAppSpec('notepad.exe'), { file: 'notepad.exe', params: null })

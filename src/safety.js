@@ -161,6 +161,16 @@ export function hotkeyRisk(keys, safeHotkeys = DEFAULT_SAFE_HOTKEYS) {
 
 /**
  * Is this action sensitive, and why?
+ * Exported so the host gate (`tools/pre-execute`) and the tool body classify a call the
+ * same way instead of growing two drifting copies of this table.
+ * @returns {string|null} reason, or null when it may run without asking
+ */
+export function describeRisk(action, args, config, context = {}) {
+  return sensitivity(action, args, config, context)
+}
+
+/**
+ * Is this action sensitive, and why?
  * @returns {string|null} reason, or null when it may run without asking
  */
 function sensitivity(action, args, config, context) {
@@ -228,6 +238,12 @@ export function gate(action, args = {}, config = {}, context = {}) {
   if (!reason) return { allow: true }
 
   if (config.allowRisky === true) return { allow: true, via: 'allowRisky' }
+
+  // `confirm: 'ask'` means the host already asked a human through tools/pre-execute —
+  // the execute-side gate must not ask a second time. `off` skips asking entirely.
+  // Anything else (including an absent setting) keeps the local ticket flow.
+  if (config.confirm === 'off') return { allow: true, via: 'off' }
+  if (config.confirm === 'ask') return { allow: true, via: 'ask' }
 
   if (consumeTicket(action, args, args?.confirmToken, context)) {
     return { allow: true, via: 'ticket' }

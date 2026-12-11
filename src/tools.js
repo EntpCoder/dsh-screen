@@ -1,4 +1,4 @@
-﻿// The tool surface: what the agent can call to see and drive the Windows desktop.
+// The tool surface: what the agent can call to see and drive the Windows desktop.
 import { defineTool } from './runtime.js'
 import {
   listWindows, foregroundWindow, focusWindow, windowHandleByTitle, closeWindow,
@@ -9,7 +9,7 @@ import {
 } from './win32.js'
 import { grab, describeDesktop, settle } from './capture.js'
 import { uia, uiaWorkerStatus } from './uia.js'
-import { gate, explainRefusal, pendingTickets } from './safety.js'
+import { gate, explainRefusal, pendingTickets, describeRisk } from './safety.js'
 import { splitAppSpec } from './app-spec.js'
 import { pulseOverlay, overlayStatus } from './overlay.js'
 import { record as audit, auditFile } from './audit.js'
@@ -597,6 +597,61 @@ function summarizeStep(step = {}) {
  * @param {object} config resolved plugin config
  * @returns {Array} tools ready for ctx.tools.register
  */
+/**
+ * What `tools/pre-execute` should tell the host about a call.
+ *
+ * Only the "ask a human" cases live here: refusals that need no person (read-only, unknown
+ * window) stay in the tool body, which reports them without a prompt. The classification
+ * table is shared with the gate, so the two cannot drift apart.
+ *
+ * @param {string} toolName
+ * @param {object} args
+ * @param {object} config
+ * @returns {string|null} why a human should confirm, or null to let the call through
+ */
+export function approvalDecision(toolName, args = {}, config = {}) {
+  const riskOf = (action, callArgs = {}) => {
+    let target = null
+    try {
+      target = callArgs.window ? resolveWindow(callArgs.window) : null
+    } catch { /* the body will report an unknown window */ }
+    return describeRisk(action, callArgs, config, { process: targetProcess(target) })
+  }
+  const controlRisk = (callArgs) => (
+    callArgs?.control && ['click', 'double_click', 'type'].includes(callArgs.action)
+      ? `要操作控件 ${callArgs.control}（可能是按钮或输入框）`
+      : null
+  )
+
+  if (toolName === 'screen_act') {
+    return riskOf(args.action, args) || controlRisk(args)
+  }
+
+  if (toolName === 'screen_sequence') {
+    const steps = Array.isArray(args.steps) ? args.steps : []
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index] ?? {}
+      const why = riskOf(step.action, step) || controlRisk(step)
+      if (why) return `第 ${index + 1} 步：${why}`
+    }
+    return null
+  }
+
+  if (toolName === 'screen_uia') {
+    // A control's name is only known after a UIA round trip, so ask for the write itself.
+    if (!['invoke', 'setvalue', 'select', 'focus'].includes(args.action)) return null
+    return describeRisk(`uia:${args.action}`, args, config, {})
+      || `要操作 UI 控件（${args.action}）`
+  }
+
+  if (toolName === 'screen_clipboard') {
+    if (args.action !== 'set') return null
+    return describeRisk('clipboard:set', args, config, {})
+  }
+
+  return null
+}
+
 export function createTools(ctx, config) {
   const look = defineTool({
     name: 'screen_look',
