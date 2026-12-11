@@ -13,7 +13,7 @@ import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
 import { screenMetrics } from './win32.js'
 import { shotDir } from './capture.js'
 import { sweepShots } from './retention.js'
-import { configureAudit, sweepAudit } from './audit.js'
+import { configureAudit, sweepAudit, record as auditEvent } from './audit.js'
 import { stopUiaWorker } from './uia.js'
 import { stopOverlay, warmOverlay } from './overlay.js'
 
@@ -144,6 +144,8 @@ export function apply(ctx, config) {
           return next() // classification failed: the tool body still fails closed
         }
         if (!why) return next()
+        // Proof that the host gate ran, written where the user can find it.
+        auditEvent({ tool: 'gate', verdict: 'ask', name, reason: why })
         return { kind: 'ask', reason: why, displayReason: { en: why, zh: why } }
       })
     } catch (error) {
