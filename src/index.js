@@ -8,6 +8,7 @@
  */
 import { z, hasHostRuntime } from './runtime.js'
 import { createTools } from './tools.js'
+import { DEFAULT_SAFE_HOTKEYS } from './safety.js'
 import { screenMetrics } from './win32.js'
 import { shotDir } from './capture.js'
 import { stopUiaWorker } from './uia.js'
@@ -32,6 +33,9 @@ const DEFAULTS = {
   overlay: true,
   overlayIdleMs: 1600,
   cancelOnEsc: false,
+  safeHotkeys: DEFAULT_SAFE_HOTKEYS,
+  clipboard: 'confirm',
+  freshLookScope: 'target',
 }
 
 export const Config = hasHostRuntime
@@ -49,6 +53,9 @@ export const Config = hasHostRuntime
     overlay: z.boolean().default(true).description('动手时在屏幕顶部显示「DSH 正在操作你的电脑」状态条'),
     overlayIdleMs: z.number().default(1600).description('最后一次动作之后，状态条再停留多久才消失'),
     cancelOnEsc: z.boolean().default(false).description('额外保险：按 Esc 中断正在跑的动作/批次（默认关，敏感操作本身已有确认）'),
+    safeHotkeys: z.array(z.string()).default(DEFAULT_SAFE_HOTKEYS).description('免确认的快捷键组合白名单；单个按键永远免确认，不在名单里的组合要一次性确认票'),
+    clipboard: z.union(['confirm', 'allow']).default('confirm').description('剪贴板写入策略：confirm=要确认票，allow=直接写'),
+    freshLookScope: z.union(['target', 'any']).default('target').description('“动手前先看”的范围：target=必须看过同一个窗口，any=看过任意窗口即可'),
   })
   : undefined
 

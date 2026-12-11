@@ -9,7 +9,7 @@ import {
 } from './win32.js'
 import { grab, describeDesktop, settle } from './capture.js'
 import { uia, uiaWorkerStatus } from './uia.js'
-import { gate } from './safety.js'
+import { gate, explainRefusal, pendingTickets } from './safety.js'
 import { pulseOverlay, overlayStatus } from './overlay.js'
 
 const text = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }
@@ -36,12 +36,27 @@ function escPressed(config, ignoreUntil = 0) {
   return isKeyDown('esc')
 }
 
+/** A crude "is this a secret?" test: one short token, letters plus digits, no spaces. */
+function looksLikeCredential(text) {
+  const value = String(text).trim()
+  if (value.length < 6 || value.length > 64) return false
+  if (/\s/.test(value) || /^https?:|^www\.|^[A-Za-z]:[\\/]/.test(value)) return false
+  if (!/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) return false
+  return true
+}
+
+function maskCredential(text) {
+  const value = String(text).trim()
+  return `${value.slice(0, 2)}****${value.slice(-2)}（看着像凭据，已打码）`
+}
+
 /**
  * Only one screenshot is "current" at a time; actions may reference its pixel space.
  * `lastLookAt` is about freshness of *knowledge*: a UI Automation read counts as a look
- * even though it produced no image at all.
+ * even though it produced no image at all. `lastLookTarget` binds that knowledge to a
+ * window, so looking at A never authorises an action in B.
  */
-const state = { lastShot: null, lastLookAt: 0, ignoreEscUntil: 0 }
+const state = { lastShot: null, lastLookAt: 0, lastLookTarget: null, ignoreEscUntil: 0 }
 
 /** Control types that can be operated even when they advertise no UIA pattern. */
 const OPERABLE_TYPES = new Set([
@@ -147,7 +162,7 @@ function controlLines(view, { title, limit = 120 } = {}) {
  * so a filled field needs no keyboard and a button needs no mouse.
  * @returns {Promise<{handled:boolean, point?:{x:number,y:number}, notes:string[]}|null>}
  */
-async function uiaStep(step, target) {
+async function uiaStep(step, target, config = {}) {
   if (!step.control) return null
   const path = String(step.control).trim()
   const handle = target?.handle ?? foregroundWindow()?.handle
@@ -161,6 +176,10 @@ async function uiaStep(step, target) {
 
   if (step.action === 'type') {
     if (patterns.includes('value') && !element.meta?.readonly) {
+      // A control write is still a write: read-only must block it, and a field whose
+      // name reads like "提交" is not something to fill without asking.
+      const verdict = gate('uia:setvalue', step, config, { controlName: element.name ?? '' })
+      if (!verdict.allow) throw new Error(explainRefusal(verdict))
       const filled = await uia({ action: 'setvalue', handle, path, value: String(step.text ?? '') }, { timeoutMs: 20000 })
       if (filled.ok) {
         return { handled: true, notes: [`直接给${label}喂了 ${String(step.text ?? '').length} 个字符（UIA 赋值，没碰键盘）`] }
@@ -173,6 +192,8 @@ async function uiaStep(step, target) {
   if (step.action === 'click' || step.action === 'double_click') {
     const how = step.how ?? (patterns.includes('invoke') ? 'invoke' : 'click')
     if (how === 'invoke') {
+      const verdict = gate('uia:invoke', step, config, { controlName: element.name ?? '' })
+      if (!verdict.allow) throw new Error(explainRefusal(verdict))
       const pressed = await uia({ action: 'invoke', handle, path }, { timeoutMs: 20000 })
       if (pressed.ok) {
         return { handled: true, notes: [`用 UIA 直接按了${label}（没动鼠标，前台是谁都行）`] }
@@ -233,8 +254,9 @@ function observe(config, { settleMs, force = false, note } = {}) {
     name: 'after',
     forceImage: force,
   })
+  // A frame taken *after* an action is evidence, not permission: refreshing "I have
+  // looked" here would make look→act→look satisfy the freshness rule forever.
   state.lastShot = { ...shot, at: Date.now() }
-  state.lastLookAt = Date.now()
   const desk = describeDesktop({ maxWindows: 6 })
   const head = shot.unchanged
     ? `画面和上一张逐像素一样（没重存文件，你手上那张图继续有效）：${shot.path}（${shot.imageWidth}x${shot.imageHeight}）`
@@ -284,7 +306,8 @@ function performAction(action, args, config, { point, target }) {
     case 'type': {
       if (typeof args.text !== 'string') throw new Error('type 需要 text')
       typeText(args.text, { perCharDelayMs: config.typeDelayMs ?? 0 })
-      notes.push(`输入了 ${args.text.length} 个字符：${JSON.stringify(args.text.slice(0, 60))}${args.text.length > 60 ? '…' : ''}`)
+      // Never echo what was typed: it may be a password, and the transcript is permanent.
+      notes.push(`输入了 ${args.text.length} 个字符（内容不回显，免得口令留在对话记录里）`)
       break
     }
     case 'key': {
@@ -365,9 +388,60 @@ function pointOf(args) {
  * (every action refused, because any age is greater than zero).
  */
 function staleAfterMs(config) {
-  const seconds = Number(config.requireFreshLookSeconds)
-  if (!Number.isFinite(seconds) || seconds <= 0) return Infinity
+  // Fail closed: a missing or malformed value must not silently disable the check.
+  // Only an explicit, finite, non-positive number turns it off.
+  const raw = config.requireFreshLookSeconds
+  if (raw === undefined || raw === null || raw === '') return 120 * 1000
+  const seconds = Number(raw)
+  if (!Number.isFinite(seconds)) return 120 * 1000
+  if (seconds <= 0) return Infinity
   return seconds * 1000
+}
+
+/**
+ * The process behind a window, for "is this a shell?" decisions.
+ * Empty string when it cannot be read; the gate treats that as "not a shell".
+ */
+function processOfWindow(handle) {
+  if (!handle) return ''
+  try {
+    const window = listWindows().find(entry => entry.handle === handle)
+    if (!window) return ''
+    const full = processNameOfPid(window.pid)
+    return String(full ?? '').split(/[\\/]/).pop()
+  } catch {
+    return ''
+  }
+}
+
+/** The process commands would actually reach: the named window, else the foreground one. */
+function targetProcess(target) {
+  try {
+    return processOfWindow(target?.handle ?? foregroundWindow()?.handle)
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * "Look before you touch", with teeth:
+ *   - stale or missing knowledge is refused (fail-closed default);
+ *   - a look at window A does not authorise an action in window B.
+ * An automatic frame taken *after* an action does not count as a look: otherwise the
+ * look→act→look loop satisfies the rule forever and the rule means nothing.
+ */
+function freshnessRefusal(config, target) {
+  const age = state.lastLookAt ? Date.now() - state.lastLookAt : Infinity
+  if (age > staleAfterMs(config)) {
+    return `⛔ 先看一眼再动手：${state.lastLookAt ? `上一次观察已经是 ${Math.round(age / 1000)} 秒前的了` : '还没看过屏幕'}。`
+      + '调用 screen_look（有 UIA 就回控件清单，没有才截图），然后再动手。'
+  }
+  const scope = config.freshLookScope ?? 'target'
+  if (scope !== 'any' && target && state.lastLookTarget && state.lastLookTarget !== target.handle) {
+    return `⛔ 上一次看的是另一个窗口（handle=${state.lastLookTarget}），不是这个（handle=${target.handle}）。`
+      + '先 screen_look 看一眼这个窗口再动手——隔着窗口猜坐标，是最容易点错的一种做法。'
+  }
+  return null
 }
 
 /** Wait until the clipboard counter moves (a copy has been rendered), or give up. */
@@ -528,6 +602,7 @@ export function createTools(ctx, config) {
         if (view && count >= (config.uiaMinControls ?? 3)) {
           // Knowledge is fresh, but there is no image to anchor imageX/imageY against.
           state.lastLookAt = Date.now()
+          state.lastLookTarget = target?.handle ?? null
           state.lastShot = null
           const head = `没截图——「${winTitle}」的 UIA 够用：${count} 个可操作控件，照这张清单直接干活`
           return {
@@ -568,6 +643,7 @@ export function createTools(ctx, config) {
       })
       state.lastShot = { ...shot, at: Date.now() }
       state.lastLookAt = Date.now()
+      state.lastLookTarget = target?.handle ?? null
       return {
         mode: 'pixels',
         path: shot.path,
@@ -612,6 +688,10 @@ export function createTools(ctx, config) {
     timeoutMs: 20000,
     isConcurrencySafe: () => false,
     async execute(args) {
+      // Raising a window steals the foreground from whatever the partner is doing,
+      // so read-only mode refuses it too.
+      const verdict = gate('focus', args, config)
+      if (!verdict.allow) return explainRefusal(verdict)
       const target = resolveWindow(args.window)
       if (!target) throw new Error('screen_focus 需要一个窗口')
       const ok = focusWindow(target.handle)
@@ -649,12 +729,38 @@ export function createTools(ctx, config) {
       maxNodes: { type: 'number', description: 'tree 最大节点数，默认 400。' },
       onlyNamed: { type: 'boolean', description: 'tree 只返回有名字或有可用模式的节点（推荐 true，省 token）。' },
       maxLength: { type: 'number', description: 'text 最多读多少字符，默认 20000。' },
+      confirmToken: { type: 'string', description: '敏感写操作（invoke 危险按钮等）被安全闸拦下时，闸门会发一张一次性确认票；把票原样填进来重调。' },
     },
     output: text,
     timeoutMs: 60000,
     isConcurrencySafe: () => true,
     async execute(args) {
+      const action = args.action
       const target = args.window ? resolveWindow(args.window) : null
+      const WRITE_ACTIONS = new Set(['invoke', 'setvalue', 'select', 'focus'])
+
+      if (WRITE_ACTIONS.has(action)) {
+        let controlName = ''
+        if (action === 'invoke') {
+          // Read the button's name before pressing it: a button called "删除" must not
+          // be reachable without the partner's go-ahead.
+          try {
+            const probe = await uia({
+              action: 'rect',
+              ...(target ? { handle: target.handle } : {}),
+              ...(args.path !== undefined ? { path: args.path } : {}),
+              ...(args.name !== undefined ? { name: args.name } : {}),
+              ...(args.controlType !== undefined ? { controlType: args.controlType } : {}),
+            }, { timeoutMs: 8000 })
+            if (probe.ok) controlName = String(probe.element?.name ?? '')
+          } catch { /* the invoke below will report the real failure */ }
+        }
+        const verdict = gate(`uia:${action}`, args, config, { controlName })
+        if (!verdict.allow) return explainRefusal(verdict)
+        const stale = freshnessRefusal(config, target)
+        if (stale) return stale
+      }
+
       const request = {
         action: args.action,
         ...(target ? { handle: target.handle } : {}),
@@ -671,6 +777,12 @@ export function createTools(ctx, config) {
       }
       const result = await uia(request, { timeoutMs: 55000 })
       if (!result.ok) throw new Error(`UIA ${args.action} 失败：${result.error}`)
+
+      // A UIA read is a look: it may authorise the next action, but only for this window.
+      if (!WRITE_ACTIONS.has(action)) {
+        state.lastLookAt = Date.now()
+        state.lastLookTarget = target?.handle ?? foregroundWindow()?.handle ?? null
+      }
 
       if (args.action === 'tree') {
         const lines = [`UIA 控件树：${result.count} 个节点${result.truncated ? '（已截断）' : ''}`]
@@ -709,7 +821,8 @@ export function createTools(ctx, config) {
       '在 Windows 桌面上动手：点鼠标、拖拽、滚轮、打字、按快捷键、启动或关闭程序。',
       '坐标是物理屏幕像素；也可以传 imageX/imageY，按上一张 screen_look 截图里的像素来点，插件自己换算。',
       '动手前先 screen_look 看一眼；能点控件就优先用 screen_uia 的 invoke/setvalue，比坐标点击稳。',
-      '敏感动作（启动程序、关闭窗口、Alt+F4、Win 键组合）会被安全闸拦下，需要先问主人、再带 confirmed: true 重调。',
+      '敏感动作（启动程序、关闭窗口、危险热键、往终端打字）会被安全闸拦下，并给出一张一次性确认票；',
+      '先问主人、等主人点头，再带 confirmToken 重调。',
       '执行完默认自动再截一张图，省得你再 look 一次（observe: false 可以关掉）。',
     ].join(''),
     parameters: {
@@ -736,7 +849,8 @@ export function createTools(ctx, config) {
       key: { type: 'string', description: 'key 要按的键名，如 enter、tab、esc、f5、ctrl 等。' },
       keys: { type: 'string', description: 'hotkey 组合键，如 "ctrl+s"、"alt+tab"。' },
       app: { type: 'string', description: 'open 要启动的程序路径或命令。' },
-      confirmed: { type: 'boolean', description: '敏感动作：主人已经点头了，才传 true。' },
+      confirmed: { type: 'boolean', description: '已废弃：写 true 不再算数。敏感动作请用安全闸发的一次性 confirmToken。' },
+      confirmToken: { type: 'string', description: '敏感动作被安全闸拦下时，闸门会发一张一次性确认票；把票原样填进来重调（60 秒有效、只能用一次、只对这一次动作有效）。' },
       observe: { type: 'boolean', description: '动作后是否自动截图，默认 true（move 默认不截）。' },
       settleMs: { type: 'number', description: '截图前等画面重绘的毫秒数，默认取配置 settleMs。' },
     },
@@ -744,25 +858,23 @@ export function createTools(ctx, config) {
     timeoutMs: 120000,
     isConcurrencySafe: () => false,
     async execute(args) {
-      const refusal = gate(args.action, args, config)
-      if (refusal) return `⛔ 安全闸拦下：${refusal}`
-
       const action = args.action
-      // "Look before you touch": a stale or missing look means the agent is guessing.
-      // A control path is exempt — it gets re-measured at action time, so it cannot drift.
+      // Resolve the target first: "is this a shell?" and "which window did you look at?"
+      // both need it, and both decide whether the action may run at all.
+      const target = args.window ? resolveWindow(args.window) : null
+      const verdict = gate(action, args, config, { process: targetProcess(target) })
+      if (!verdict.allow) return explainRefusal(verdict)
+
+      // "Look before you touch". A control path is exempt from the age check — it is
+      // re-measured at action time — but not from having looked at the right window.
       if (action !== 'move' && !args.control) {
-        const age = state.lastLookAt ? Date.now() - state.lastLookAt : Infinity
-        if (age > staleAfterMs(config)) {
-          return `⛔ 先看一眼再动手：${state.lastLookAt ? `上一次观察已经是 ${Math.round(age / 1000)} 秒前的了` : '还没看过屏幕'}。`
-            + '调用 screen_look（有 UIA 就回控件清单，没有才截图），然后再动手。'
-        }
+        const stale = freshnessRefusal(config, target)
+        if (stale) return stale
       }
 
       const point = pointOf(args)
 
-      let target = null
-      if (args.window) {
-        target = resolveWindow(args.window)
+      if (target) {
         const focused = focusWindow(target.handle)
         if (!focused) {
           // Never click into whatever happens to be in front: that is how a stray click
@@ -780,7 +892,7 @@ export function createTools(ctx, config) {
       }
       showDriving(config)
 
-      const driven = await uiaStep(args, target)
+      const driven = await uiaStep(args, target, config)
       let notes
       if (driven?.handled) {
         notes = [...driven.notes]
@@ -811,7 +923,8 @@ export function createTools(ctx, config) {
       'steps 每一步的字段和 screen_act 一样（action 必填），但不用写 observe。',
       '每步也可以只给 control（UIA 控件路径）：本鱼会在动作那一刻重新量它的位置——',
       'type 直接给输入框赋值（不碰键盘）、按钮直接 Invoke（不动鼠标），位置漂了也不怕。',
-      '整批会先过安全闸：任何一步含敏感动作（启动程序、关窗口、Alt+F4、Win 组合键），整批一步都不动，除非 confirmed: true。',
+      '整批会先过安全闸：任何一步含敏感动作（启动程序、关窗口、危险热键、往终端打字），整批一步都不动。',
+      '敏感的步骤各自要一张确认票（confirmToken）——一次点头不能放行整批 24 个动作。',
       '任何一步失败默认立刻停下（stopOnError: false 可继续），并报出是第几步、为什么。',
       'dryRun: true 只校验并列出计划，不碰桌面。',
     ].join(''),
@@ -819,7 +932,7 @@ export function createTools(ctx, config) {
       steps: {
         type: 'array',
         required: true,
-        description: '按顺序执行的动作，每步 {action, x, y, imageX, imageY, text, key, keys, toX, toY, button, count, deltaX, deltaY, app, window, confirmed}。',
+        description: '按顺序执行的动作，每步 {action, x, y, imageX, imageY, text, key, keys, toX, toY, button, count, deltaX, deltaY, app, window, confirmToken}。',
         items: {
           type: 'object',
           additionalProperties: false,
@@ -846,7 +959,7 @@ export function createTools(ctx, config) {
             keys: { type: 'string', description: 'hotkey 组合键，如 ctrl+s。' },
             app: { type: 'string', description: 'open 要启动的程序。' },
             window: { type: 'string', description: '这一步之前先把这个窗口切到前台。' },
-            confirmed: { type: 'boolean', description: '这一步的敏感动作已获同意。' },
+            confirmToken: { type: 'string', description: '这一步的敏感动作在安全闸那里领到的一次性确认票。' },
           },
         },
       },
@@ -855,7 +968,6 @@ export function createTools(ctx, config) {
       settleMs: { type: 'number', description: '收尾截图前等画面重绘的毫秒数。' },
       stopOnError: { type: 'boolean', description: '某步失败就停，默认 true。' },
       dryRun: { type: 'boolean', description: '只校验并列出计划，不碰桌面。' },
-      confirmed: { type: 'boolean', description: '整批的敏感动作已获同意。' },
     },
     output: text,
     timeoutMs: 180000,
@@ -868,36 +980,35 @@ export function createTools(ctx, config) {
         return `⛔ 一批最多 ${max} 步（收到 ${steps.length} 步）。拆成两批发，或者把插件配置 maxSequenceSteps 调大。`
       }
 
-      // 整批先验安全闸：只要有一处该问人，就一步都不动
+      // 整批先验安全闸：只要有一处该问人，就一步都不动。
+      // 每一步自己带确认票，整批下发已经取消——一次点头不能放行 24 个动作。
+      const batchTarget = args.window ? resolveWindow(args.window) : null
       const blocked = []
       for (let i = 0; i < steps.length; i++) {
         const step = steps[i] ?? {}
-        const refusal = gate(step.action, { ...step, confirmed: step.confirmed ?? args.confirmed }, config)
-        if (refusal) blocked.push(`第 ${i + 1} 步（${step.action || '?'}）：${refusal}`)
+        const stepTarget = step.window ? resolveWindow(step.window) : batchTarget
+        const verdict = gate(step.action, step, config, { process: targetProcess(stepTarget) })
+        if (verdict.allow) continue
+        blocked.push(`第 ${i + 1} 步（${step.action || '?'}）：${verdict.reason}`
+          + (verdict.token ? `\n      这一步的确认票：${verdict.token}` : ''))
       }
       if (blocked.length) {
         return `⛔ 这一批一步都没动，先看拦在哪儿：\n${blocked.join('\n')}\n`
-          + '含敏感动作的批次要主人点头后带 confirmed: true 重发；想先看计划用 dryRun: true。'
+          + '敏感步骤要先跟主人说清楚，拿到确认票后写进对应步骤的 confirmToken 重发；想先看计划用 dryRun: true。'
       }
 
       if (args.dryRun) {
         return `计划（dryRun：只校验，什么都没动）\n${steps.map((s, i) => `${i + 1}. ${summarizeStep(s)}`).join('\n')}`
       }
 
-      const age = state.lastLookAt ? Date.now() - state.lastLookAt : Infinity
-      if (age > staleAfterMs(config)) {
-        return `⛔ 先看一眼再动手：${state.lastLookAt ? `上一次观察已经是 ${Math.round(age / 1000)} 秒前的了` : '还没看过屏幕'}。`
-          + '调用 screen_look 看一眼，再发这一批（每步都带 control 的话可以免这一步）。'
-      }
+      const stale = freshnessRefusal(config, batchTarget)
+      if (stale) return stale
 
-      let target = null
-      if (args.window) {
-        target = resolveWindow(args.window)
-        if (!focusWindow(target.handle)) {
-          const fg = foregroundWindow()
-          return `⛔ 切不到前台，整批一步都没发：想让「${target.title || target.handle}」上前台，`
-            + `前台还留在「${fg?.title || '(未知窗口)'}」。`
-        }
+      const target = batchTarget
+      if (target && !focusWindow(target.handle)) {
+        const fg = foregroundWindow()
+        return `⛔ 切不到前台，整批一步都没发：想让「${target.title || target.handle}」上前台，`
+          + `前台还留在「${fg?.title || '(未知窗口)'}」。`
       }
 
       const rows = []
@@ -919,7 +1030,7 @@ export function createTools(ctx, config) {
             stepTarget = resolveWindow(step.window)
             if (!focusWindow(stepTarget.handle)) throw new Error(`切不到前台「${stepTarget.title || stepTarget.handle}」`)
           }
-          const driven = await uiaStep(step, stepTarget)
+          const driven = await uiaStep(step, stepTarget, config)
           let notes
           if (driven?.handled) {
             notes = [...driven.notes]
@@ -987,6 +1098,7 @@ export function createTools(ctx, config) {
         `前台：${fg ? `${fg.title || '(无标题)'} handle=${fg.handle}` : '无'}`,
         `观察时效：${freshness}`,
         `权限：只读=${config.readOnly ? '开' : '关'}｜敏感动作免确认=${config.allowRisky ? '开' : '关'}｜Esc 刹车=${config.cancelOnEsc ? '开' : '关'}`,
+        `待用确认票：${pendingTickets()} 张（60 秒过期，用一次就作废）`,
         `批量：最多 ${config.maxSequenceSteps} 步；动作后等 ${config.settleMs} ms 再截图`,
         `UIA worker：${worker.warm ? '热（约 40ms 一次）' : worker.starting ? '正在启动' : '冷（下次约 400ms）'}${cooling}`,
         `状态条：${pill.running ? '在跑' : '没起'}${pill.error ? `（最近报错：${pill.error.slice(0, 80)}）` : ''}`,
@@ -1095,12 +1207,17 @@ export function createTools(ctx, config) {
         const value = readClipboardText()
         if (!value) return '剪贴板里没有文字（可能只放了图片或文件）。'
         const limit = 8000
-        const body = value.length > limit
+        const clipped = value.length > limit
           ? `${value.slice(0, limit)}…（还有 ${value.length - limit} 个字符没显示）`
           : value
-        return `剪贴板里 ${value.length} 个字符：\n\n${body}`
+        // The clipboard is where password managers and SMS codes land, and this text goes
+        // into a permanent transcript: mask what looks like a credential instead of printing it.
+        const body = looksLikeCredential(clipped) ? maskCredential(clipped) : clipped
+        return `剪贴板里 ${value.length} 个字符（来源不明，可能是密码管理器或验证码）：\n\n${body}`
       }
       if (typeof args.text !== 'string') throw new Error('action=set 需要 text')
+      const verdict = gate('clipboard:set', args, config)
+      if (!verdict.allow) return explainRefusal(verdict)
       const written = writeClipboardText(args.text)
       return `已把 ${written} 个字符放进剪贴板。要粘进输入框，就在 screen_act 里按 hotkey "ctrl+v"。`
     },

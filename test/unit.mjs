@@ -14,29 +14,56 @@ function equal(name, actual, expected) {
   }
 }
 
-// ---- hotkeyRisk: what counts as dangerous
-equal('alt+f4 判为关窗口', Boolean(hotkeyRisk('alt+f4')), true)
-equal('Win+L 判为锁屏', Boolean(hotkeyRisk('win+l')), true)
-equal('Win+D 判为最小化全部', Boolean(hotkeyRisk('win+d')), true)
-equal('Ctrl+Shift+Esc 判为任务管理器', Boolean(hotkeyRisk('ctrl+shift+esc')), true)
-equal('Ctrl+C 不是危险键', hotkeyRisk('ctrl+c'), null)
-equal('普通字母不是危险键', hotkeyRisk('a'), null)
-equal('大写也能认出来', Boolean(hotkeyRisk('ALT+F4')), true)
-equal('数组写法也能认出来', Boolean(hotkeyRisk(['Alt', 'F4'])), true)
+// ---- hotkeyRisk: single keys are free, combinations must be on the allowlist
+equal('alt+f4 判为关窗口', /关掉/.test(hotkeyRisk('alt+f4') ?? ''), true)
+equal('Win+L 判为锁屏', /锁屏/.test(hotkeyRisk('win+l') ?? ''), true)
+equal('Win+D 判为最小化全部', /最小化/.test(hotkeyRisk('win+d') ?? ''), true)
+equal('Ctrl+Shift+Esc 判为任务管理器', /任务管理器/.test(hotkeyRisk('ctrl+shift+esc') ?? ''), true)
+equal('Ctrl+C 在名单里，免确认', hotkeyRisk('ctrl+c'), null)
+equal('单个字母免确认（打不出任何后果）', hotkeyRisk('a'), null)
+equal('大写也能认出来', /关掉/.test(hotkeyRisk('ALT+F4') ?? ''), true)
+equal('数组写法也能认出来', /关掉/.test(hotkeyRisk(['Alt', 'F4']) ?? ''), true)
+equal('Ctrl+W 不在名单里', Boolean(hotkeyRisk('ctrl+w')), true)
+equal('Win+E 不在名单里', Boolean(hotkeyRisk('win+e')), true)
+equal('Alt+Tab 不在名单里（会切走前台）', Boolean(hotkeyRisk('alt+tab')), true)
+equal('Ctrl+S 在名单里', hotkeyRisk('ctrl+s'), null)
 
-// ---- gate: readOnly / allowRisky / confirmed
-const blockedByReadOnly = gate('click', {}, { readOnly: true })
-equal('只读模式拦下点击', /只读/.test(blockedByReadOnly ?? ''), true)
-equal('只读模式放行 move（移动不算改动）', gate('move', {}, { readOnly: true }), null)
-equal('readOnly 下确认也放行不了？不该放行', /只读/.test(gate('click', { confirmed: true }, { readOnly: true }) ?? ''), true)
+// ---- gate: read-only is a hard block, not a speed bump
+const readOnlyClick = gate('click', {}, { readOnly: true })
+equal('只读模式拦下点击', readOnlyClick.allow, false)
+equal('只读模式不给确认票（问也没用）', readOnlyClick.confirmable, false)
+equal('只读模式放行 move', gate('move', {}, { readOnly: true }).allow, true)
+equal('只读模式拦下 UIA 写操作', gate('uia:setvalue', {}, { readOnly: true }).allow, false)
+equal('只读模式拦下按按钮', gate('uia:invoke', {}, { readOnly: true }, { controlName: '新建' }).allow, false)
+equal('只读模式拦下切前台', gate('focus', {}, { readOnly: true }).allow, false)
+equal('只读模式拦下写剪贴板', gate('clipboard:set', { text: 'x' }, { readOnly: true }).allow, false)
 
-const riskyOpen = gate('open', { app: 'notepad.exe' }, {})
-equal('open 默认要确认', /敏感操作/.test(riskyOpen ?? ''), true)
-equal('open 带 confirmed 放行', gate('open', { app: 'notepad.exe', confirmed: true }, {}), null)
-equal('allowRisky 时 open 不用确认', gate('open', { app: 'notepad.exe' }, { allowRisky: true }), null)
-equal('close 默认要确认', /敏感操作/.test(gate('close', { window: 'x' }, {}) ?? ''), true)
-equal('危险热键要确认', /敏感操作/.test(gate('hotkey', { keys: 'alt+f4' }, {}) ?? ''), true)
-equal('安全热键直接放行', gate('hotkey', { keys: 'ctrl+c' }, {}), null)
+// ---- gate: 一次性确认票
+const first = gate('open', { app: 'notepad.exe' }, {})
+equal('open 第一次被拦', first.allow, false)
+equal('拦下时给出确认票', typeof first.token, 'string')
+equal('写 confirmed: true 不再算数', gate('open', { app: 'notepad.exe', confirmed: true }, {}).allow, false)
+
+const retarget = gate('open', { app: 'cmd.exe', confirmToken: first.token }, {})
+equal('拿一张票去开别的程序——不放行', retarget.allow, false)
+
+const usable = gate('open', { app: 'notepad.exe' }, {})
+equal('带正确的票重调——放行', gate('open', { app: 'notepad.exe', confirmToken: usable.token }, {}).allow, true)
+equal('同一张票第二次——不放行', gate('open', { app: 'notepad.exe', confirmToken: usable.token }, {}).allow, false)
+
+// ---- gate: 危险目标识别
+equal('allowRisky 时 open 直接过', gate('open', { app: 'notepad.exe' }, { allowRisky: true }).allow, true)
+equal('close 默认要确认', gate('close', { window: 'x' }, {}).allow, false)
+equal('危险热键要确认', gate('hotkey', { keys: 'alt+f4' }, {}).allow, false)
+equal('安全热键直接放行', gate('hotkey', { keys: 'ctrl+c' }, {}).allow, true)
+equal('往 cmd 里打字要确认', gate('type', { text: 'dir' }, {}, { process: 'cmd.exe' }).allow, false)
+equal('往 PowerShell 里打字要确认', gate('type', { text: 'dir' }, {}, { process: 'powershell.exe' }).allow, false)
+equal('往记事本里打字免确认', gate('type', { text: 'hi' }, {}, { process: 'notepad.exe' }).allow, true)
+equal('按「删除」按钮要确认', gate('uia:invoke', {}, {}, { controlName: '删除' }).allow, false)
+equal('按「提交订单」按钮要确认', gate('uia:invoke', {}, {}, { controlName: '提交订单' }).allow, false)
+equal('按普通按钮免确认', gate('uia:invoke', {}, {}, { controlName: '新建' }).allow, true)
+equal('写剪贴板默认要确认', gate('clipboard:set', { text: 'x' }, {}).allow, false)
+equal('clipboard=allow 时直接写', gate('clipboard:set', { text: 'x' }, { clipboard: 'allow' }).allow, true)
 
 // ---- splitAppSpec: how an app string is split before ShellExecute
 equal('裸 exe', splitAppSpec('notepad.exe'), { file: 'notepad.exe', params: null })
