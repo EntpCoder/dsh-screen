@@ -6,9 +6,12 @@
 
 没有悬浮球，没有额外的窗口。命令还是在 DSH 里下，插件只在背后提供眼睛和手。
 
+> **这是 [ql0423/dsh-screen](https://github.com/ql0423/dsh-screen) 的 fork。** 修改版由 [EntpCoder](https://github.com/EntpCoder) 维护，
+> 安装请用 `github:EntpCoder/dsh-screen#<commit>`；上游仓库保持原样，不接受本 fork 的改动。
+
 > **装的时候认准来源。** npm 上的 `dsh-screen` 是**另一个人的 macOS 插件**（作者 `williamjinq`），不是这个项目。
 > 本包没有发布到 npm，只能从 git 装：
-> `dsh plugin --profile desktop add github:ql0423/dsh-screen#<commit>`。
+> `dsh plugin --profile desktop add github:EntpCoder/dsh-screen#<commit>`。
 > 包已标 `private: true`，误发布这条路也堵上了。
 
 ```
