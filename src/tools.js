@@ -24,7 +24,7 @@ const text = { schema: { type: 'string' }, render: (_args, value) => [{ type: 't
 function showDriving(config, detail) {
   if (config.overlay === false) return
   const hint = config.cancelOnEsc ? '　·　按 Esc 取消' : ''
-  pulseOverlay(`●  DSH 正在操作你的电脑${detail ? `　${detail}` : ''}${hint}`, config.overlayIdleMs ?? 1600)
+  pulseOverlay(`●  DSH 正在操作你的电脑${detail ? `　${detail}` : ''}${hint}`, config.overlayIdleMs ?? 3000)
 }
 
 /**

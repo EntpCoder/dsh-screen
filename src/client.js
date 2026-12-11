@@ -62,6 +62,7 @@ window.__ModuleLoader__.load({
           { path: ['confirm'], label: '确认方式', kind: 'enum', options: ['ask', 'token', 'off'] },
           { path: ['cancelOnEsc'], label: '按 Esc 中断动作', kind: 'bool' },
           { path: ['overlay'], label: '屏幕上显示「正在操作」状态条', kind: 'bool' },
+          { path: ['overlayIdleMs'], label: '状态条停留', unit: '毫秒', kind: 'number', min: 400 },
         ],
       },
       {
