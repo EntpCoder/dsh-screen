@@ -610,11 +610,15 @@ function summarizeStep(step = {}) {
  * @returns {string|null} why a human should confirm, or null to let the call through
  */
 export function approvalDecision(toolName, args = {}, config = {}) {
-  const riskOf = (action, callArgs = {}) => {
-    let target = null
+  const targetOf = (ref) => {
     try {
-      target = callArgs.window ? resolveWindow(callArgs.window) : null
-    } catch { /* the body will report an unknown window */ }
+      return ref ? resolveWindow(ref) : null
+    } catch {
+      return null // an unknown window is reported by the body, without bothering anyone
+    }
+  }
+  const riskOf = (action, callArgs = {}) => {
+    const target = targetOf(callArgs.window)
     return describeRisk(action, callArgs, config, { process: targetProcess(target) })
   }
   const controlRisk = (callArgs) => (
@@ -626,10 +630,14 @@ export function approvalDecision(toolName, args = {}, config = {}) {
   )
 
   if (toolName === 'screen_act') {
+    // Do not ask a human about a call the freshness rule will refuse anyway: the body
+    // reports "先看一眼" on its own, and a pointless prompt teaches people to click allow.
+    if (args.action !== 'move' && !args.control && freshnessRefusal(config, targetOf(args.window))) return null
     return riskOf(args.action, args) || controlRisk(args)
   }
 
   if (toolName === 'screen_sequence') {
+    if (freshnessRefusal(config, targetOf(args.window))) return null
     const steps = Array.isArray(args.steps) ? args.steps : []
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index] ?? {}
@@ -642,6 +650,7 @@ export function approvalDecision(toolName, args = {}, config = {}) {
   if (toolName === 'screen_uia') {
     // A control's name is only known after a UIA round trip, so ask for the write itself.
     if (!['invoke', 'setvalue', 'select', 'focus'].includes(args.action)) return null
+    if (freshnessRefusal(config, targetOf(args.window))) return null
     return describeRisk(`uia:${args.action}`, args, config, {})
       || `要操作 UI 控件（${args.action}）`
   }
