@@ -87,16 +87,55 @@ export const Config = hasHostRuntime
     shotRetentionHours: z.number().default(24).description('截图保留多少小时，超过就自动删（0 = 不按时间删）'),
     shotMaxFiles: z.number().default(200).description('最多保留多少张截图，超出删最旧的'),
     excludeProcesses: z.array(z.string()).default(DEFAULT_EXCLUDED_PROCESSES).description('这些程序的窗口永远不截（整屏截图里会被涂黑）'),
-  })
+  }).volatile()
   : undefined
 
+/**
+ * A `.volatile()` Config field arrives as a cosmokit reference (`{ get() }`), not the value
+ * itself — that is what lets the Host edit it while the plugin keeps running. Detect it the
+ * same way the framework does: a `get()` plus a symbol whose description names the tag.
+ */
+function isVolatileRef(value) {
+  if (!value || typeof value !== 'object' || typeof value.get !== 'function') return false
+  try {
+    return Object.getOwnPropertySymbols(value).some(symbol => String(symbol).includes('cosmokit.volatile'))
+  } catch {
+    return false
+  }
+}
+
+function unwrap(value) {
+  return isVolatileRef(value) ? unwrap(value.get()) : value
+}
+
+/**
+ * The resolved configuration, read through a live proxy so a Host edit to a volatile field
+ * is visible on the next access instead of only after a plugin reload. Paths are derived
+ * once (they create directories); everything else is read from the volatile source.
+ */
 function resolveConfig(config) {
-  const merged = { ...DEFAULTS, ...(config ?? {}) }
-  // A partial `sensitive` mapping must not blank the categories it did not mention.
-  merged.sensitive = { ...DEFAULT_SENSITIVE, ...(config?.sensitive ?? {}) }
-  merged.shotDir = merged.shotDir ? shotDir(merged.shotDir) : shotDir()
-  merged.auditDir = merged.audit ? (merged.auditDir || join(merged.shotDir, '..')) : ''
-  return merged
+  const source = isVolatileRef(config) ? config.get() : (config ?? {})
+  const merged = { ...DEFAULTS }
+
+  // Derived, non-live values: they have setup side effects.
+  const configuredShotDir = unwrap(source.shotDir)
+  merged.shotDir = configuredShotDir ? shotDir(configuredShotDir) : shotDir()
+  merged.auditDir = unwrap(source.audit) === false
+    ? ''
+    : (unwrap(source.auditDir) || join(merged.shotDir, '..'))
+
+  return new Proxy(merged, {
+    get(target, prop) {
+      if (typeof prop !== 'string' || !(prop in DEFAULTS)) return target[prop]
+      const value = source[prop]
+      if (value === undefined) return prop === 'sensitive'
+        ? { ...DEFAULT_SENSITIVE }
+        : target[prop]
+      const plain = unwrap(value)
+      // A partial `sensitive` mapping must not blank the categories it did not mention.
+      return prop === 'sensitive' ? { ...DEFAULT_SENSITIVE, ...(plain ?? {}) } : plain
+    },
+  })
 }
 
 export function apply(ctx, config) {

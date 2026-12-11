@@ -6,6 +6,7 @@
 
 ### 安全
 
+- **配置页可编辑了**。Config schema 现在是 `.volatile()`，宿主的 settings 才会把它投影成配置表单（`volatileForm()` 只认 volatile 字段，没有就整条跳过——之前插件页里点名字没反应就是这个原因）。运行时用一层活代理读 volatile 引用，用户在界面里改的值当场生效，不需要重载插件。
 - **确认走宿主审批**。新增 `confirm: ask | token | off`，默认 `ask`：插件在 `tools/pre-execute` 里返回 `ask`，由 DSH 的审批界面问你，批准是宿主签发的一次性授权并进会话审计日志；没有应答者的部署失败关闭。`token` 保留原来的本地确认票作为后备，`off` 完全不问。
 - **八类敏感动作逐个可配**。`sensitive.open / close / hotkey / shellType / dangerousName / passwordField / clipboardSet / controlPath`，每项 `false` 即不再询问。**关闭窗口默认改为不问**——它走 `WM_CLOSE`，程序自己会问是否保存，而每次关窗都弹窗会让人无脑点允许，反而稀释真正重要的确认。原 `clipboard: confirm|allow` 被 `sensitive.clipboardSet` 取代。
 - **审批前先判新鲜度**。画面已经过期时不再弹窗问人，直接让智能体重新看一眼——否则会出现"批准了一个注定被拒绝的调用"这种白问。
