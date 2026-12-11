@@ -663,6 +663,23 @@ export function approvalDecision(toolName, args = {}, config = {}) {
   return null
 }
 
+/**
+ * Diagnostic: which plugin entries the Host settings service currently serves as
+ * configurable. The plugin page can only edit a namespace listed here, so this separates
+ * "my schema is not being seen" from "the page is not looking at it".
+ */
+function settingsNamespaces(ctx) {
+  try {
+    const settings = ctx?.get?.('settings')
+    if (!settings || typeof settings.describe !== 'function') return '（settings 服务不可用）'
+    const rows = settings.describe({ redactSecrets: true }) ?? []
+    const names = rows.map(row => row.ns).filter(Boolean)
+    return names.length ? names.join('、') : '（空）'
+  } catch (error) {
+    return `读取失败：${error?.message ?? error}`
+  }
+}
+
 export function createTools(ctx, config) {
   const look = defineTool({
     name: 'screen_look',
@@ -1280,6 +1297,7 @@ export function createTools(ctx, config) {
         `截图目录：${config.shotDir}`,
         `审计日志：${config.audit === false ? '关闭' : `${auditFile() || config.auditDir || '（还没写过）'}（保留 ${config.auditRetentionDays ?? 7} 天）`}`,
         `上一张截图：${state.lastShot?.path ?? '（没有；或上一次是无图的 UIA 观察）'}`,
+        `设置命名空间：${settingsNamespaces(ctx)}`,
       ].join('\n')
     },
   })
